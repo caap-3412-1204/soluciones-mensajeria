@@ -11,6 +11,8 @@ type Diagnostico = {
   ultimoNo?: number | null;
   pendientesDeLiquidar?: number;
   formato?: { fecha: string; no: string; montos: Record<string, string> };
+  columnaOLista?: boolean;
+  valoresErroneosEnO?: number;
   avisos: string[];
   modoDemo: boolean;
   esHojaOriginal: boolean;
@@ -22,6 +24,8 @@ export default function PaginaDiagnostico() {
   const [error, setError] = useState("");
   const [cargando, setCargando] = useState(true);
   const [acciones, setAcciones] = useState<string[]>([]);
+  const [fechaCorte, setFechaCorte] = useState("2026-11-27");
+  const [preparando, setPreparando] = useState(false);
 
   const cargar = useCallback(async () => {
     setCargando(true);
@@ -43,13 +47,28 @@ export default function PaginaDiagnostico() {
   }, [cargar]);
 
   async function preparar() {
-    if (!confirm("Se agregará la columna O \"Liquidado\" y las pestañas CLIENTES y COLABORADORES si no existen. ¿Continuar?")) return;
+    const pasos = [
+      !d?.columnaOLista &&
+        `Borrar ${d?.valoresErroneosEnO ?? 0} valores erróneos de la columna O y ponerle el encabezado "Liquidado".`,
+      fechaCorte && `Marcar como "HISTÓRICO" los servicios con fecha anterior al ${fechaCorte.split("-").reverse().join("-")} (no entrarán en liquidaciones).`,
+      "Crear las pestañas CLIENTES y COLABORADORES si no existen.",
+    ].filter(Boolean);
+    if (!confirm("Se hará lo siguiente en la hoja:\n\n- " + pasos.join("\n- ") + "\n\n¿Continuar?")) return;
     setError("");
-    const r = await fetch("/api/preparar", { method: "POST" });
-    const j = await r.json();
-    if (!r.ok) return setError(j.error);
-    setAcciones(j.acciones);
-    cargar();
+    setPreparando(true);
+    try {
+      const r = await fetch("/api/preparar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fechaCorte: fechaCorte || undefined }),
+      });
+      const j = await r.json();
+      if (!r.ok) return setError(j.error);
+      setAcciones(j.acciones);
+      cargar();
+    } finally {
+      setPreparando(false);
+    }
   }
 
   const etiqueta = (v: string) => (v === "numero" || v === "serial" ? "número" : "texto");
@@ -101,7 +120,20 @@ export default function PaginaDiagnostico() {
             {d.avisos.length === 0 ? <p>Sin avisos. Todo en orden.</p> : (
               <ul>{d.avisos.map((a) => <li key={a}>{a}</li>)}</ul>
             )}
-            <button onClick={preparar}>Preparar hoja</button>{" "}
+            <h2 style={{ marginTop: "1rem" }}>Preparar hoja</h2>
+            <p className="suave">
+              Los servicios con fecha anterior al corte quedan como ya cobrados (HISTÓRICO).
+              Se puede ejecutar de nuevo sin dañar lo que ya está.
+            </p>
+            <p>
+              <label>
+                Fecha de corte:{" "}
+                <input type="date" value={fechaCorte} onChange={(e) => setFechaCorte(e.target.value)} />
+              </label>
+            </p>
+            <button onClick={preparar} disabled={preparando}>
+              {preparando ? "Preparando…" : "Preparar hoja"}
+            </button>{" "}
             <button className="secundario" onClick={cargar}>Actualizar</button>
           </div>
         </>

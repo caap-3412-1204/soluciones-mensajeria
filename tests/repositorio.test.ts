@@ -146,31 +146,41 @@ describe("marcar liquidado", () => {
 });
 
 describe("preparar hoja", () => {
-  it("crea O, CLIENTES y COLABORADORES sin tocar lo existente", async () => {
+  it("limpia O la primera vez, marca histórico y crea pestañas", async () => {
     const { grid, repo } = crear([
-      ["30-11-2026", 1, "COLSPORTS", "Cl 10", "E1", "NO", 0, 0, 1, "NO", "", 0, "BARBARA"],
-      ["30-11-2026", 2, "COLSPORTS", "Cl 10", "E2", "NO", 0, 0, 1, "NO", "", 0, "PEDRO"],
-      ["30-11-2026", 3, "Colsports", "Otra", "E3", "NO", 0, 0, 1, "NO", "", 0, "BARBARA"],
+      ["20-11-2026", 1, "COLSPORTS", "Cl 10", "E1", "NO", 0, 0, 1, "NO", "", 0, "BARBARA", "", "basura"],
+      ["26-11-2026", 2, "COLSPORTS", "Cl 10", "E2", "NO", 0, 0, 1, "NO", "", 0, "PEDRO"],
+      ["27-11-2026", 3, "Colsports", "Otra", "E3", "NO", 0, 0, 1, "NO", "", 0, "BARBARA", "", "error"],
     ]);
-    await repo.prepararHoja();
-    expect(grid.datos.get(P)![0][14]).toBe("Liquidado");
+    // Antes de preparar, la basura en O no cuenta como liquidado
+    expect((await repo.leerServicios()).every((s) => s.liquidado === "")).toBe(true);
+    const d = await repo.diagnostico();
+    expect(d.valoresErroneosEnO).toBe(2);
+
+    await repo.prepararHoja({ fechaCorte: "2026-11-27" });
+    const h = grid.datos.get(P)!;
+    expect(h[1][14]).toBe("Liquidado"); // títulos en la fila 2
+    expect(h[2][14]).toBe("HISTÓRICO");
+    expect(h[3][14]).toBe("HISTÓRICO");
+    expect(h[4][14]).toBe(""); // 27-11 queda pendiente y sin la basura
     expect(await repo.leerClientes()).toEqual([{ nombre: "COLSPORTS", recogida: "Cl 10" }]);
     expect(await repo.leerColaboradores()).toEqual(["BARBARA", "ENRIQUE", "ANDRES", "EMMANUEL", "PEDRO"]);
-    // Segunda vez: no cambia nada
-    const acciones = await repo.prepararHoja();
-    expect(acciones.every((a) => /no se modificó/.test(a))).toBe(true);
+
+    // Segunda vez: no borra liquidaciones reales
+    await repo.marcarLiquidado([{ fila: 5, no: 3, cliente: "COLSPORTS" }], "2026-12-03");
+    await repo.prepararHoja({ fechaCorte: "2026-11-27" });
+    expect(grid.datos.get(P)![4][14]).toBe("03-12-2026");
   });
 });
 
 describe("diagnóstico", () => {
-  it("reporta filas con problemas y No. repetidos sin exponer datos", async () => {
+  it("reporta filas con problemas sin exponer datos", async () => {
     const { repo } = crear([
       ["30-11-2026", 1, "A", "", "", "NO", 0, 0, 1, "NO"],
       ["fecha mala", 1, "B", "", "", "NO", 5, 0, 1, "NO"],
     ]);
     const d = await repo.diagnostico();
     expect(d.filasConDatos).toBe(2);
-    expect(d.avisos.join(" ")).toMatch(/repetidos/);
     expect(d.avisos.join(" ")).toMatch(/más de una columna/);
   });
 });

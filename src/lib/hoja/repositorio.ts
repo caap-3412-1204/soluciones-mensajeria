@@ -14,6 +14,9 @@ import type { GridApi } from "./api";
 
 export const PRIMERA_FILA_DATOS = 3;
 export const N_COLUMNAS = 15; // A..O
+export const ENCABEZADO_LIQUIDADO = "Liquidado";
+/** Marca para servicios viejos que ya estaban cobrados antes de usar la app. */
+export const HISTORICO = "HISTÓRICO";
 const COL = { A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6, H: 7, I: 8, J: 9, K: 10, L: 11, M: 12, N: 13, O: 14 } as const;
 const COLUMNAS_MONTO = ["G", "H", "I", "J", "L"] as const;
 type ColMonto = (typeof COLUMNAS_MONTO)[number];
@@ -90,11 +93,14 @@ export class Repositorio {
   }
 
   async leerServicios(): Promise<Servicio[]> {
-    const filas = await this.filasCrudas();
+    const [filas, oLista] = await Promise.all([this.filasCrudas(), this.columnaLiquidadoLista()]);
     const salida: Servicio[] = [];
     filas.forEach((f, i) => {
       if (f.every(vacio)) return;
-      salida.push(interpretarFila(f, PRIMERA_FILA_DATOS + i));
+      const s = interpretarFila(f, PRIMERA_FILA_DATOS + i);
+      // Antes de preparar la hoja, lo que haya en O no significa nada.
+      if (!oLista) s.liquidado = "";
+      salida.push(s);
     });
     return salida;
   }
@@ -253,24 +259,65 @@ export class Repositorio {
     return (await this.grid.pestanas()).some((p) => p.titulo === titulo);
   }
 
+  /** true si la columna O ya tiene el encabezado "Liquidado" (la hoja fue preparada). */
+  async columnaLiquidadoLista(): Promise<boolean> {
+    const enc = await this.grid.leer(this.op.pestanaServicios, "O1:O2");
+    return enc.flat().some((v) => typeof v === "string" && clave(v) === clave(ENCABEZADO_LIQUIDADO));
+  }
+
   /**
-   * Prepara la hoja (idempotente: lo que ya existe no se toca):
-   * - Encabezado "Liquidado" en la columna O.
+   * Prepara la hoja. Se puede ejecutar varias veces sin dañar nada:
+   * - Columna O "Liquidado": la PRIMERA vez se borran los valores que tenga
+   *   (eran datos erróneos) y se pone el encabezado.
+   * - Si se da fechaCorte, los servicios con fecha ANTERIOR a ella y columna O
+   *   vacía se marcan "HISTÓRICO" (ya cobrados, no entran en liquidaciones).
    * - Pestaña CLIENTES, prellenada con los clientes existentes y su recogida más frecuente.
    * - Pestaña COLABORADORES, con la lista inicial más los que aparecen en la columna M.
    */
-  async prepararHoja(): Promise<string[]> {
+  async prepararHoja(opciones: { fechaCorte?: string } = {}): Promise<string[]> {
     this.op.antesDeEscribir?.();
     const acciones: string[] = [];
     const p = this.op.pestanaServicios;
     if (!(await this.existePestana(p))) throw new Error(`No existe la pestaña "${p}".`);
 
-    const enc = await this.grid.leer(p, "O1:O2");
-    if (enc.flat().every(vacio)) {
-      await this.grid.escribir(p, [{ rangoA1: "O1", valores: [["Liquidado"]] }]);
-      acciones.push('Se agregó el encabezado "Liquidado" en la columna O.');
-    } else {
-      acciones.push("La columna O ya tenía encabezado; no se modificó.");
+    const primeraVez = !(await this.columnaLiquidadoLista());
+    const crudas = await this.filasCrudas();
+
+    if (primeraVez) {
+      // El encabezado va en la fila (1 o 2) donde están los títulos de las demás columnas.
+      const enc = await this.grid.leer(p, "A1:N2");
+      const filaTitulos = (enc[1] ?? []).filter((v) => !vacio(v)).length >= (enc[0] ?? []).filter((v) => !vacio(v)).length ? 2 : 1;
+      await this.grid.escribir(p, [
+        { rangoA1: "O1", valores: [[filaTitulos === 1 ? ENCABEZADO_LIQUIDADO : ""], [filaTitulos === 2 ? ENCABEZADO_LIQUIDADO : ""]] },
+      ]);
+      acciones.push(`Se puso el encabezado "${ENCABEZADO_LIQUIDADO}" en la columna O (fila ${filaTitulos}).`);
+    }
+
+    // Columna O de los datos: limpiar (primera vez) y marcar histórico.
+    let borrados = 0;
+    let historicos = 0;
+    const columnaO: Celda[][] = crudas.map((f) => {
+      const actual = f[COL.O];
+      let nuevo: Celda = actual ?? "";
+      if (primeraVez && !vacio(actual)) {
+        nuevo = "";
+        borrados++;
+      }
+      const fecha = aIso(f[COL.A]);
+      if (opciones.fechaCorte && vacio(nuevo) && !f.every(vacio) && fecha && fecha < opciones.fechaCorte) {
+        nuevo = HISTORICO;
+        historicos++;
+      }
+      return [nuevo];
+    });
+    if (borrados || historicos) {
+      await this.grid.escribir(p, [{ rangoA1: `O${PRIMERA_FILA_DATOS}`, valores: columnaO }]);
+    }
+    if (primeraVez) acciones.push(`Se borraron ${borrados} valores erróneos que había en la columna O.`);
+    if (opciones.fechaCorte) {
+      acciones.push(
+        `Se marcaron ${historicos} servicios anteriores al ${isoADmy(opciones.fechaCorte)} como "${HISTORICO}" (no entran en liquidaciones).`,
+      );
     }
 
     const servicios = await this.leerServicios();
@@ -346,15 +393,14 @@ export class Repositorio {
             .join(" | "),
       );
     }
-    const encO = (encabezados[0]?.[COL.O] ?? encabezados[1]?.[COL.O]) as Celda;
-    if (vacio(encO)) avisos.push('Falta el encabezado "Liquidado" en la columna O (usa "Preparar hoja").');
+    if (!(await this.columnaLiquidadoLista())) avisos.push('Falta preparar la columna O "Liquidado" (usa "Preparar hoja").');
     if (!pestanas.includes(this.op.pestanaClientes)) avisos.push(`Falta la pestaña ${this.op.pestanaClientes}.`);
     if (!pestanas.includes(this.op.pestanaColaboradores))
       avisos.push(`Falta la pestaña ${this.op.pestanaColaboradores}.`);
 
     const numeros = servicios.map((s) => s.no).filter((n): n is number => n !== null);
-    const repetidos = numeros.filter((n, i) => numeros.indexOf(n) !== i);
-    if (repetidos.length) avisos.push(`Hay No. repetidos en la hoja: ${[...new Set(repetidos)].slice(0, 10).join(", ")}.`);
+    const oLista = await this.columnaLiquidadoLista();
+    const valoresEnO = oLista ? 0 : crudas.filter((f) => !vacio(f[COL.O])).length;
 
     return {
       titulo,
@@ -364,6 +410,8 @@ export class Repositorio {
       ultimaFila: servicios.at(-1)?.fila ?? null,
       ultimoNo: numeros.length ? Math.max(...numeros) : null,
       pendientesDeLiquidar: servicios.filter((s) => !s.liquidado).length,
+      columnaOLista: oLista,
+      valoresErroneosEnO: valoresEnO,
       formato,
       avisos,
     };
