@@ -1,0 +1,412 @@
+import { aIso, aPesos, clave, isoADmy, isoASerial, miles, sanear, type Celda } from "../formato";
+import type { GridApi } from "./api";
+
+/**
+ * Lógica de negocio sobre la hoja: leer servicios, agregar uno con su
+ * consecutivo, marcar liquidados y preparar pestañas.
+ *
+ * Columnas de "SERVICIO MENSAJERIA" (los datos empiezan en la fila 3):
+ * A Fecha | B No. | C Cliente | D Recogida | E Entrega | F Parqueadero |
+ * G Efectivo | H Transferencia | I Debe | J Pago en favor del cliente |
+ * K Préstamo al cliente | L Pago al colaborador | M Colaborador |
+ * N Pagado al colaborador | O Liquidado
+ */
+
+export const PRIMERA_FILA_DATOS = 3;
+export const N_COLUMNAS = 15; // A..O
+const COL = { A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6, H: 7, I: 8, J: 9, K: 10, L: 11, M: 12, N: 13, O: 14 } as const;
+const COLUMNAS_MONTO = ["G", "H", "I", "J", "L"] as const;
+type ColMonto = (typeof COLUMNAS_MONTO)[number];
+
+export type MetodoPago = "EFECTIVO" | "TRANSFERENCIA" | "DEBE";
+
+export interface Servicio {
+  fila: number;
+  fecha: string | null; // aaaa-mm-dd
+  no: number | null;
+  cliente: string;
+  recogida: string;
+  entrega: string;
+  parqueadero: string;
+  efectivo: number;
+  transferencia: number;
+  debe: number;
+  /** Columna J. 0 si dice "NO" o está vacía. */
+  recaudo: number;
+  pagoColaborador: number;
+  colaborador: string;
+  liquidado: string;
+  /** Avisos de datos que no se pudieron interpretar en esta fila. */
+  problemas: string[];
+}
+
+export interface NuevoServicio {
+  fecha: string; // aaaa-mm-dd
+  cliente: string;
+  recogida: string;
+  entrega: string;
+  parqueadero: "SI" | "NO";
+  valor: number;
+  metodo: MetodoPago;
+  recaudo: number;
+  pagoColaborador: number | null;
+  colaborador: string;
+}
+
+export interface FormatoHoja {
+  fecha: "serial" | "texto";
+  no: "numero" | "texto";
+  montos: Record<ColMonto, "numero" | "texto">;
+}
+
+export interface Cliente {
+  nombre: string;
+  recogida: string;
+}
+
+export interface OpcionesRepositorio {
+  pestanaServicios: string;
+  pestanaClientes: string;
+  pestanaColaboradores: string;
+  colaboradoresIniciales: string[];
+  /** Se llama antes de cualquier escritura (p. ej. para bloquear la hoja original). */
+  antesDeEscribir?: () => void;
+}
+
+const vacio = (v: Celda) => v === null || v === undefined || (typeof v === "string" && v.trim() === "");
+
+export class Repositorio {
+  private formatoCache: FormatoHoja | null = null;
+
+  constructor(
+    private grid: GridApi,
+    private op: OpcionesRepositorio,
+  ) {}
+
+  // ---------------- Lectura ----------------
+
+  private async filasCrudas(): Promise<Celda[][]> {
+    return this.grid.leer(this.op.pestanaServicios, `A${PRIMERA_FILA_DATOS}:O`);
+  }
+
+  async leerServicios(): Promise<Servicio[]> {
+    const filas = await this.filasCrudas();
+    const salida: Servicio[] = [];
+    filas.forEach((f, i) => {
+      if (f.every(vacio)) return;
+      salida.push(interpretarFila(f, PRIMERA_FILA_DATOS + i));
+    });
+    return salida;
+  }
+
+  async leerClientes(): Promise<Cliente[]> {
+    if (!(await this.existePestana(this.op.pestanaClientes))) return [];
+    const filas = await this.grid.leer(this.op.pestanaClientes, "A2:B");
+    return filas
+      .map((f) => ({ nombre: sanear(f[0]), recogida: sanear(f[1]) }))
+      .filter((c) => c.nombre);
+  }
+
+  async leerColaboradores(): Promise<string[]> {
+    if (!(await this.existePestana(this.op.pestanaColaboradores))) return [...this.op.colaboradoresIniciales];
+    const filas = await this.grid.leer(this.op.pestanaColaboradores, "A2:A");
+    return filas.map((f) => sanear(f[0]).toUpperCase()).filter(Boolean);
+  }
+
+  /**
+   * Detecta cómo están guardados los datos existentes (números o texto)
+   * mirando las últimas 100 filas, para escribir de forma consistente.
+   */
+  async detectarFormato(filas?: Celda[][]): Promise<FormatoHoja> {
+    if (this.formatoCache && !filas) return this.formatoCache;
+    const datos = (filas ?? (await this.filasCrudas())).filter((f) => !f.every(vacio)).slice(-100);
+
+    const mayoria = (col: number, esNumero: (v: Celda) => boolean, ignorar: (v: Celda) => boolean) => {
+      let num = 0;
+      let txt = 0;
+      for (const f of datos) {
+        const v = f[col];
+        if (vacio(v) || ignorar(v)) continue;
+        if (esNumero(v)) num++;
+        else txt++;
+      }
+      return txt > num ? "texto" : "numero";
+    };
+    const esNum = (v: Celda) => typeof v === "number";
+    const esNO = (v: Celda) => typeof v === "string" && v.trim().toUpperCase() === "NO";
+
+    const montos = {} as FormatoHoja["montos"];
+    for (const c of COLUMNAS_MONTO) montos[c] = mayoria(COL[c], esNum, esNO) as "numero" | "texto";
+
+    const formato: FormatoHoja = {
+      fecha: mayoria(COL.A, esNum, () => false) === "numero" ? "serial" : "texto",
+      no: mayoria(COL.B, esNum, () => false) as "numero" | "texto",
+      montos,
+    };
+    if (!filas) this.formatoCache = formato;
+    return formato;
+  }
+
+  // ---------------- Escritura ----------------
+
+  /**
+   * Agrega un servicio y le asigna el consecutivo.
+   *
+   * Cómo se evita duplicar el No. si dos personas guardan a la vez:
+   * 1) Se agrega la fila con el No. vacío. Google procesa los agregados uno
+   *    a la vez, así que cada fila queda en una posición distinta.
+   * 2) El No. se calcula por posición: último No. que hay arriba + filas sin
+   *    número entre ambas + 1. Dos filas en posiciones distintas nunca
+   *    obtienen el mismo número, sin importar quién termine primero.
+   */
+  async agregarServicio(s: NuevoServicio): Promise<{ fila: number; no: number }> {
+    this.op.antesDeEscribir?.();
+    const fmt = await this.detectarFormato();
+    const monto = (col: ColMonto, n: number) => (fmt.montos[col] === "numero" ? n : miles(n));
+
+    const valor = Math.max(0, Math.round(s.valor));
+    const recaudo = Math.max(0, Math.round(s.recaudo));
+    const fila: Celda[] = new Array(N_COLUMNAS).fill("");
+    fila[COL.A] = fmt.fecha === "serial" ? isoASerial(s.fecha) : isoADmy(s.fecha);
+    fila[COL.B] = ""; // se llena después
+    fila[COL.C] = sanear(s.cliente, 80).toUpperCase();
+    fila[COL.D] = sanear(s.recogida);
+    fila[COL.E] = sanear(s.entrega);
+    fila[COL.F] = s.parqueadero === "SI" ? "SI" : "NO";
+    fila[COL.G] = monto("G", s.metodo === "EFECTIVO" ? valor : 0);
+    fila[COL.H] = monto("H", s.metodo === "TRANSFERENCIA" ? valor : 0);
+    fila[COL.I] = monto("I", s.metodo === "DEBE" ? valor : 0);
+    fila[COL.J] = recaudo > 0 ? monto("J", recaudo) : "NO";
+    // K (Préstamo) y N (Pagado al colaborador) se dejan vacías: la app no las usa.
+    fila[COL.L] = s.pagoColaborador == null ? "" : monto("L", Math.max(0, Math.round(s.pagoColaborador)));
+    fila[COL.M] = sanear(s.colaborador, 60).toUpperCase();
+    fila[COL.O] = "";
+
+    const p = this.op.pestanaServicios;
+    const nFila = await this.grid.agregarFila(p, fila);
+    if (nFila < PRIMERA_FILA_DATOS) throw new Error(`La fila agregada (${nFila}) cae en los encabezados.`);
+
+    // Mismo formato visual que la fila anterior (moneda, bordes, fecha...)
+    if (nFila > PRIMERA_FILA_DATOS) {
+      try {
+        await this.grid.copiarFormatoFila(p, nFila - 1, nFila, N_COLUMNAS);
+      } catch {
+        /* el formato es cosmético; si falla, el dato ya quedó guardado */
+      }
+    }
+
+    const no = await this.calcularConsecutivo(nFila);
+    await this.grid.escribir(p, [{ rangoA1: `B${nFila}`, valores: [[fmt.no === "numero" ? no : String(no)]] }]);
+    return { fila: nFila, no };
+  }
+
+  private async calcularConsecutivo(nFila: number): Promise<number> {
+    const columnaB = await this.grid.leer(this.op.pestanaServicios, `B${PRIMERA_FILA_DATOS}:B${nFila}`);
+    let sinNumero = 0;
+    for (let f = nFila - 1; f >= PRIMERA_FILA_DATOS; f--) {
+      const v = columnaB[f - PRIMERA_FILA_DATOS]?.[0];
+      const n = vacio(v) ? null : aPesos(v);
+      if (n !== null && n > 0) return n + sinNumero + 1;
+      sinNumero++;
+    }
+    return sinNumero + 1;
+  }
+
+  /**
+   * Escribe la fecha de liquidación en la columna O. Antes vuelve a leer la
+   * hoja y verifica que cada fila siga siendo el mismo servicio y siga
+   * pendiente (por si alguien ordenó, borró o liquidó filas mientras tanto).
+   */
+  async marcarLiquidado(
+    filas: { fila: number; no: number | null; cliente: string }[],
+    fechaIso: string,
+  ): Promise<number> {
+    this.op.antesDeEscribir?.();
+    const actuales = new Map((await this.leerServicios()).map((s) => [s.fila, s]));
+    const errores: string[] = [];
+    for (const f of filas) {
+      const s = actuales.get(f.fila);
+      if (!s || s.no !== f.no || clave(s.cliente) !== clave(f.cliente)) {
+        errores.push(`fila ${f.fila} (No. ${f.no ?? "?"}) cambió en la hoja`);
+      } else if (s.liquidado) {
+        errores.push(`fila ${f.fila} (No. ${f.no ?? "?"}) ya estaba liquidada`);
+      }
+    }
+    if (errores.length) {
+      throw new Error(
+        "No se marcó nada porque la hoja cambió desde que se generó la liquidación: " +
+          errores.join("; ") +
+          ". Genera la liquidación de nuevo.",
+      );
+    }
+    const fecha = isoADmy(fechaIso);
+    await this.grid.escribir(
+      this.op.pestanaServicios,
+      filas.map((f) => ({ rangoA1: `O${f.fila}`, valores: [[fecha]] })),
+    );
+    return filas.length;
+  }
+
+  // ---------------- Preparación y diagnóstico ----------------
+
+  private async existePestana(titulo: string): Promise<boolean> {
+    return (await this.grid.pestanas()).some((p) => p.titulo === titulo);
+  }
+
+  /**
+   * Prepara la hoja (idempotente: lo que ya existe no se toca):
+   * - Encabezado "Liquidado" en la columna O.
+   * - Pestaña CLIENTES, prellenada con los clientes existentes y su recogida más frecuente.
+   * - Pestaña COLABORADORES, con la lista inicial más los que aparecen en la columna M.
+   */
+  async prepararHoja(): Promise<string[]> {
+    this.op.antesDeEscribir?.();
+    const acciones: string[] = [];
+    const p = this.op.pestanaServicios;
+    if (!(await this.existePestana(p))) throw new Error(`No existe la pestaña "${p}".`);
+
+    const enc = await this.grid.leer(p, "O1:O2");
+    if (enc.flat().every(vacio)) {
+      await this.grid.escribir(p, [{ rangoA1: "O1", valores: [["Liquidado"]] }]);
+      acciones.push('Se agregó el encabezado "Liquidado" en la columna O.');
+    } else {
+      acciones.push("La columna O ya tenía encabezado; no se modificó.");
+    }
+
+    const servicios = await this.leerServicios();
+
+    if (!(await this.existePestana(this.op.pestanaClientes))) {
+      const porCliente = new Map<string, { nombre: string; recogidas: Map<string, number> }>();
+      for (const s of servicios) {
+        if (!s.cliente) continue;
+        const k = clave(s.cliente);
+        const c = porCliente.get(k) ?? { nombre: s.cliente.toUpperCase(), recogidas: new Map() };
+        if (s.recogida) c.recogidas.set(s.recogida, (c.recogidas.get(s.recogida) ?? 0) + 1);
+        porCliente.set(k, c);
+      }
+      const filas = [...porCliente.values()]
+        .map((c) => [c.nombre, [...c.recogidas.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? ""])
+        .sort((a, b) => a[0].localeCompare(b[0], "es"));
+      await this.grid.crearPestana(this.op.pestanaClientes);
+      await this.grid.escribir(this.op.pestanaClientes, [
+        { rangoA1: "A1", valores: [["Cliente", "Dirección de recogida habitual"], ...filas] },
+      ]);
+      acciones.push(
+        `Se creó la pestaña ${this.op.pestanaClientes} con ${filas.length} clientes ` +
+          "(recogida habitual = la más frecuente en el historial; revísala).",
+      );
+    } else {
+      acciones.push(`La pestaña ${this.op.pestanaClientes} ya existía; no se modificó.`);
+    }
+
+    if (!(await this.existePestana(this.op.pestanaColaboradores))) {
+      const nombres = new Set(this.op.colaboradoresIniciales);
+      for (const s of servicios) if (s.colaborador) nombres.add(s.colaborador.toUpperCase());
+      await this.grid.crearPestana(this.op.pestanaColaboradores);
+      await this.grid.escribir(this.op.pestanaColaboradores, [
+        { rangoA1: "A1", valores: [["Colaborador"], ...[...nombres].map((n) => [n])] },
+      ]);
+      acciones.push(`Se creó la pestaña ${this.op.pestanaColaboradores} con: ${[...nombres].join(", ")}.`);
+    } else {
+      acciones.push(`La pestaña ${this.op.pestanaColaboradores} ya existía; no se modificó.`);
+    }
+
+    this.formatoCache = null;
+    return acciones;
+  }
+
+  /** Resumen técnico de la hoja. No devuelve datos de clientes. */
+  async diagnostico() {
+    const titulo = await this.grid.tituloDocumento();
+    const pestanas = (await this.grid.pestanas()).map((p) => p.titulo);
+    const p = this.op.pestanaServicios;
+    const avisos: string[] = [];
+    if (!pestanas.includes(p)) {
+      return { titulo, pestanas, avisos: [`No existe la pestaña "${p}".`] };
+    }
+
+    const encabezados = await this.grid.leer(p, "A1:O2");
+    const crudas = await this.filasCrudas();
+    const formato = await this.detectarFormato(crudas);
+    const servicios = await this.leerServicios();
+
+    // Filas vacías en medio de los datos: Sheets podría agregar ahí.
+    const vacias = crudas
+      .map((f, i) => (f.every(vacio) ? PRIMERA_FILA_DATOS + i : 0))
+      .filter((n) => n > 0);
+    if (vacias.length) avisos.push(`Hay ${vacias.length} filas vacías entre los datos (p. ej. fila ${vacias[0]}).`);
+
+    const conProblemas = servicios.filter((s) => s.problemas.length);
+    if (conProblemas.length) {
+      avisos.push(
+        `${conProblemas.length} filas tienen datos que no se pudieron interpretar. Ejemplos: ` +
+          conProblemas
+            .slice(0, 5)
+            .map((s) => `fila ${s.fila}: ${s.problemas.join(", ")}`)
+            .join(" | "),
+      );
+    }
+    const encO = (encabezados[0]?.[COL.O] ?? encabezados[1]?.[COL.O]) as Celda;
+    if (vacio(encO)) avisos.push('Falta el encabezado "Liquidado" en la columna O (usa "Preparar hoja").');
+    if (!pestanas.includes(this.op.pestanaClientes)) avisos.push(`Falta la pestaña ${this.op.pestanaClientes}.`);
+    if (!pestanas.includes(this.op.pestanaColaboradores))
+      avisos.push(`Falta la pestaña ${this.op.pestanaColaboradores}.`);
+
+    const numeros = servicios.map((s) => s.no).filter((n): n is number => n !== null);
+    const repetidos = numeros.filter((n, i) => numeros.indexOf(n) !== i);
+    if (repetidos.length) avisos.push(`Hay No. repetidos en la hoja: ${[...new Set(repetidos)].slice(0, 10).join(", ")}.`);
+
+    return {
+      titulo,
+      pestanas,
+      encabezados: encabezados.map((f) => f.map((v) => String(v ?? ""))),
+      filasConDatos: servicios.length,
+      ultimaFila: servicios.at(-1)?.fila ?? null,
+      ultimoNo: numeros.length ? Math.max(...numeros) : null,
+      pendientesDeLiquidar: servicios.filter((s) => !s.liquidado).length,
+      formato,
+      avisos,
+    };
+  }
+}
+
+/** Convierte una fila cruda de la hoja en un Servicio. */
+export function interpretarFila(f: Celda[], fila: number): Servicio {
+  const problemas: string[] = [];
+  const txt = (i: number) => sanear(f[i], 500);
+  const pesos = (i: number, nombre: string) => {
+    const n = aPesos(f[i]);
+    if (n === null) {
+      problemas.push(`${nombre} "${String(f[i])}" no es un valor`);
+      return 0;
+    }
+    return n;
+  };
+  const fecha = aIso(f[COL.A]);
+  if (!fecha) problemas.push(`fecha "${String(f[COL.A] ?? "")}" no válida`);
+  const noCrudo = f[COL.B];
+  const no = vacio(noCrudo) ? null : aPesos(noCrudo);
+
+  const s: Servicio = {
+    fila,
+    fecha,
+    no: no && no > 0 ? no : null,
+    cliente: txt(COL.C),
+    recogida: txt(COL.D),
+    entrega: txt(COL.E),
+    parqueadero: txt(COL.F).toUpperCase(),
+    efectivo: pesos(COL.G, "Efectivo"),
+    transferencia: pesos(COL.H, "Transferencia"),
+    debe: pesos(COL.I, "Debe"),
+    recaudo: pesos(COL.J, "Pago en favor del cliente"),
+    pagoColaborador: pesos(COL.L, "Pago al colaborador"),
+    colaborador: txt(COL.M),
+    liquidado: vacio(f[COL.O]) ? "" : String(f[COL.O]),
+    problemas,
+  };
+  if ([s.efectivo, s.transferencia, s.debe].filter((v) => v > 0).length > 1) {
+    problemas.push("tiene valor en más de una columna de pago (G/H/I)");
+  }
+  return s;
+}
+
