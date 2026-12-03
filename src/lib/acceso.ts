@@ -4,7 +4,7 @@ import { estaAutorizado, loginConfigurado } from "./autorizados";
 import { config, ErrorApp } from "./config";
 
 /**
- * Segunda verificación (además de proxy.ts) dentro de cada API: exige sesión
+ * Verificación dentro de cada API (las páginas la hacen en app/(privado)/layout.tsx): exige sesión
  * de un correo autorizado. Así, quitar un correo de CORREOS_AUTORIZADOS le
  * corta el acceso de inmediato.
  */
