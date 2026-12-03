@@ -1,6 +1,7 @@
 import "server-only";
 import { NextResponse } from "next/server";
 import { config, ErrorApp } from "./config";
+import { ErrorNegocio } from "./hoja/repositorio";
 
 /**
  * Envuelve un manejador de API: convierte errores en mensajes claros en
@@ -19,6 +20,7 @@ export async function responder<T>(fn: () => Promise<T>): Promise<NextResponse> 
 
 function traducirError(e: unknown): { mensaje: string; estado: number } {
   if (e instanceof ErrorApp) return { mensaje: e.message, estado: e.estado };
+  if (e instanceof ErrorNegocio) return { mensaje: e.message, estado: 409 };
   const g = e as { code?: number; status?: number; message?: string };
   const codigo = Number(g?.code ?? g?.status);
   if (codigo === 403) {

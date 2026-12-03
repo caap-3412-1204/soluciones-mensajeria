@@ -76,6 +76,9 @@ export interface OpcionesRepositorio {
   antesDeEscribir?: () => void;
 }
 
+/** Error de reglas del negocio con mensaje para el usuario. */
+export class ErrorNegocio extends Error {}
+
 const vacio = (v: Celda) => v === null || v === undefined || (typeof v === "string" && v.trim() === "");
 
 export class Repositorio {
@@ -103,6 +106,23 @@ export class Repositorio {
       salida.push(s);
     });
     return salida;
+  }
+
+  /**
+   * Servicios pendientes (columna O vacía) de un cliente. Con rango, solo los
+   * que tienen fecha dentro de él (inclusive); sin rango, todos los pendientes.
+   */
+  async pendientesDeCliente(cliente: string, desde?: string, hasta?: string): Promise<Servicio[]> {
+    if (!(await this.columnaLiquidadoLista())) {
+      throw new ErrorNegocio('Primero prepara la hoja (Diagnóstico → "Preparar hoja").');
+    }
+    const k = clave(cliente);
+    return (await this.leerServicios()).filter((s) => {
+      if (s.liquidado || clave(s.cliente) !== k) return false;
+      if (!desde && !hasta) return true;
+      if (!s.fecha) return false;
+      return (!desde || s.fecha >= desde) && (!hasta || s.fecha <= hasta);
+    });
   }
 
   async leerClientes(): Promise<Cliente[]> {

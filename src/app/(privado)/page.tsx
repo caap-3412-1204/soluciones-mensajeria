@@ -11,8 +11,10 @@ export default function Inicio() {
         <p>Pega el mensaje de WhatsApp del cliente, revisa los datos y guárdalos en la hoja.</p>
       </div>
       <div className="tarjeta">
-        <h2>Liquidación</h2>
-        <p className="suave">Próximamente: texto de cobro por cliente listo para WhatsApp.</p>
+        <h2>
+          <Link href="/liquidacion">Liquidación</Link>
+        </h2>
+        <p>Texto de cobro por cliente, listo para copiar y pegar en WhatsApp.</p>
       </div>
       <div className="tarjeta">
         <h2>

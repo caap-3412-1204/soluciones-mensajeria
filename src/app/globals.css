@@ -83,3 +83,5 @@ button.chico { padding: 0.3rem 0.7rem; font-size: 0.85rem; }
 .ok-chip { background: var(--ok-fondo); color: var(--primario-oscuro); padding: 0.15rem 0.6rem; border-radius: 999px; font-size: 0.85rem; font-weight: 600; }
 .etiqueta { background: var(--aviso-fondo); color: var(--aviso); padding: 0.05rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
 .tarjeta.guardado { opacity: 0.75; }
+.texto-liquidacion { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.85rem; margin-bottom: 0.75rem; background: #fbfbfc; }
+.resumen { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; margin-bottom: 0.75rem; font-size: 0.95rem; }
