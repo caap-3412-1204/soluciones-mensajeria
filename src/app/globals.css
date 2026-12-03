@@ -62,3 +62,6 @@ button.secundario { background: #e8ebf0; color: var(--texto); }
 table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
 td, th { border-bottom: 1px solid var(--borde); padding: 0.35rem 0.5rem; text-align: left; vertical-align: top; }
 ul { padding-left: 1.2rem; }
+header.barra form { display: flex; align-items: center; gap: 0.5rem; }
+header.barra .correo { font-size: 0.85rem; opacity: 0.9; }
+header.barra button.salir { background: rgba(255,255,255,0.15); padding: 0.3rem 0.7rem; font-size: 0.85rem; }
