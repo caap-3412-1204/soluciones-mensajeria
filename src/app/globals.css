@@ -65,3 +65,21 @@ ul { padding-left: 1.2rem; }
 header.barra form { display: flex; align-items: center; gap: 0.5rem; }
 header.barra .correo { font-size: 0.85rem; opacity: 0.9; }
 header.barra button.salir { background: rgba(255,255,255,0.15); padding: 0.3rem 0.7rem; font-size: 0.85rem; }
+.rejilla { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; }
+.rejilla label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.9rem; font-weight: 600; }
+.rejilla label.ancho { grid-column: 1 / -1; }
+.rejilla small { font-weight: 400; color: var(--suave); }
+input, select, textarea {
+  font: inherit; font-weight: 400; padding: 0.5rem 0.6rem; border: 1px solid var(--borde);
+  border-radius: 8px; background: #fff; color: var(--texto); width: 100%;
+}
+textarea { resize: vertical; }
+input.falta { border-color: #d39b2a; background: var(--aviso-fondo); }
+fieldset { border: 0; padding: 0; margin: 0 0 0.75rem; min-width: 0; }
+.acciones { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.titulo-envio { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem; }
+.titulo-envio button { margin-left: auto; }
+button.chico { padding: 0.3rem 0.7rem; font-size: 0.85rem; }
+.ok-chip { background: var(--ok-fondo); color: var(--primario-oscuro); padding: 0.15rem 0.6rem; border-radius: 999px; font-size: 0.85rem; font-weight: 600; }
+.etiqueta { background: var(--aviso-fondo); color: var(--aviso); padding: 0.05rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
+.tarjeta.guardado { opacity: 0.75; }

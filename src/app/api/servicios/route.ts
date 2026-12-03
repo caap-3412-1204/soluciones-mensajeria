@@ -1,0 +1,58 @@
+import { z } from "zod";
+import { exigirAcceso } from "@/lib/acceso";
+import { ErrorApp } from "@/lib/config";
+import { aIso, sanear } from "@/lib/formato";
+import { obtenerRepositorio } from "@/lib/hoja";
+import { responder } from "@/lib/respuesta";
+
+export const dynamic = "force-dynamic";
+
+const pesos = z.number().int().min(0).max(50_000_000);
+
+const Servicio = z.object({
+  fecha: z.string(),
+  cliente: z.string().min(1).max(80),
+  recogida: z.string().min(1).max(250),
+  entrega: z.string().min(1).max(250),
+  parqueadero: z.enum(["SI", "NO"]),
+  valor: pesos.min(1),
+  metodo: z.enum(["EFECTIVO", "TRANSFERENCIA", "DEBE"]),
+  recaudo: pesos,
+  pagoColaborador: pesos.nullable(),
+  colaborador: z.string().min(1).max(60),
+});
+
+const MENSAJES: Record<string, string> = {
+  fecha: "Fecha",
+  cliente: "Cliente",
+  recogida: "Recogida",
+  entrega: "Entrega",
+  valor: "Valor del servicio",
+  recaudo: "Recaudo",
+  pagoColaborador: "Pago al colaborador",
+  colaborador: "Colaborador",
+};
+
+/** Guarda UN servicio en la hoja y devuelve el No. asignado. */
+export async function POST(req: Request) {
+  return responder(async () => {
+    await exigirAcceso();
+    const r = Servicio.safeParse(await req.json().catch(() => null));
+    if (!r.success) {
+      const campos = [...new Set(r.error.issues.map((i) => MENSAJES[String(i.path[0])] ?? String(i.path[0])))];
+      throw new ErrorApp(`Revisa estos campos: ${campos.join(", ")}.`);
+    }
+    const s = r.data;
+    const fecha = aIso(s.fecha);
+    if (!fecha) throw new ErrorApp("La fecha no es válida.");
+    const repo = obtenerRepositorio();
+    const [clientes, colaboradores] = await Promise.all([repo.leerClientes(), repo.leerColaboradores()]);
+    const cliente = clientes.find((c) => c.nombre.toUpperCase() === sanear(s.cliente).toUpperCase());
+    if (!cliente) throw new ErrorApp("El cliente no está en la pestaña CLIENTES.");
+    const colaborador = sanear(s.colaborador).toUpperCase();
+    if (!colaboradores.includes(colaborador)) throw new ErrorApp("El colaborador no está en la pestaña COLABORADORES.");
+    if (!sanear(s.recogida) || !sanear(s.entrega)) throw new ErrorApp("Falta la recogida o la entrega.");
+
+    return repo.agregarServicio({ ...s, fecha, cliente: cliente.nombre, colaborador });
+  });
+}

@@ -21,7 +21,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <strong>{empresa}</strong>
           {(correo || !loginConfigurado()) && (
             <>
-              <Link href="/">Inicio</Link>
+              <Link href="/nuevo">Nuevo servicio</Link>
               <Link href="/diagnostico">Diagnóstico</Link>
             </>
           )}

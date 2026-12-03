@@ -5,12 +5,20 @@ export default function Inicio() {
     <>
       <h1>Mensajería</h1>
       <div className="tarjeta">
-        <h2>Etapa 1: conexión con la hoja</h2>
-        <p>
-          Revisa en <Link href="/diagnostico">Diagnóstico</Link> que la app lee bien la hoja y
-          prepara las pestañas nuevas.
-        </p>
-        <p className="suave">Las pantallas de Nuevo servicio y Liquidación llegan en las etapas 2 y 3.</p>
+        <h2>
+          <Link href="/nuevo">Nuevo servicio</Link>
+        </h2>
+        <p>Pega el mensaje de WhatsApp del cliente, revisa los datos y guárdalos en la hoja.</p>
+      </div>
+      <div className="tarjeta">
+        <h2>Liquidación</h2>
+        <p className="suave">Próximamente: texto de cobro por cliente listo para WhatsApp.</p>
+      </div>
+      <div className="tarjeta">
+        <h2>
+          <Link href="/diagnostico">Diagnóstico</Link>
+        </h2>
+        <p>Estado de la conexión con la hoja y preparación de pestañas.</p>
       </div>
     </>
   );
