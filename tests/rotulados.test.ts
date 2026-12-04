@@ -56,7 +56,8 @@ describe("mensajes con rótulos", () => {
       avisos,
     );
     expect(r[0]).toMatchObject({ cliente: "NATALIA OBANDO", fecha: "2026-11-30", envio: 14000, recaudo: 0 });
-    expect(r[1]).toMatchObject({ cliente: null, fecha: null, parqueadero: 3000, envio: 14000 });
+    // La fecha inventada por la IA se reemplaza por la escrita en el bloque.
+    expect(r[1]).toMatchObject({ cliente: null, fecha: "2026-11-30", parqueadero: 3000, envio: 14000 });
     expect(r[0].parqueadero).toBe(0);
   });
 

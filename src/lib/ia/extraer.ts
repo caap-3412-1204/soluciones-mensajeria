@@ -182,6 +182,8 @@ export function validarEnvios(lista: unknown, textoLimpio: string, avisos: strin
 
     let fecha = typeof e?.fecha === "string" ? aIso(e.fecha) : null;
     if (fecha && !fechaApareceEnTexto(fecha, textoLimpio)) fecha = null;
+    // Con rótulos ("Fecha 01 diciembre 2026") la fecha escrita en el bloque manda.
+    if (mismoOrden) fecha = rotulados[i].fecha ?? (rotulados.some((r) => r.fecha) ? null : fecha);
 
     // La dirección nunca lleva valores ni "se cobraron ...".
     const entregaIA = texto(e?.entrega);

@@ -119,6 +119,23 @@ export function sanear(v: unknown, max = 250): string {
 }
 
 /** Para comparar direcciones/nombres sin importar mayúsculas, tildes ni espacios. */
+const SIGLAS = new Set(["SAS", "S.A.S", "S.A.S.", "SA", "S.A", "S.A.", "LTDA", "LTDA.", "EU", "E.U", "E.U.", "NIT"]);
+const MENORES = new Set(["de", "del", "la", "las", "los", "el", "y", "e"]);
+
+/** "NATALIA OBANDO" -> "Natalia Obando"; "zona fit sas" -> "Zona Fit SAS". */
+export function nombrePropio(s: string): string {
+  return s
+    .toLowerCase()
+    .split(" ")
+    .map((p, i) => {
+      if (!p) return p;
+      if (SIGLAS.has(p.toUpperCase())) return p.toUpperCase();
+      if (i > 0 && MENORES.has(p)) return p;
+      return p.charAt(0).toUpperCase() + p.slice(1);
+    })
+    .join(" ");
+}
+
 export function clave(s: string): string {
   return s.normalize("NFD").replace(TILDES, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 }

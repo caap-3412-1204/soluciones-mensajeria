@@ -1,5 +1,5 @@
-import { aIso, aPesos, clave, isoADmy, isoASerial, miles, sanear, type Celda } from "../formato";
-import type { GridApi } from "./api";
+import { aIso, aPesos, clave, isoADmy, isoASerial, miles, nombrePropio, sanear, type Celda } from "../formato";
+import { numeroColumna, type GridApi } from "./api";
 
 /**
  * Lógica de negocio sobre la hoja: leer servicios, agregar uno con su
@@ -173,7 +173,7 @@ export class Repositorio {
     if (!(await this.existePestana(this.op.pestanaClientes))) {
       throw new ErrorNegocio('No existe la pestaña CLIENTES. Usa "Preparar hoja" en Diagnóstico.');
     }
-    const limpio = sanear(nombre, 80).toUpperCase();
+    const limpio = nombrePropio(sanear(nombre, 80));
     if (clave(limpio).length < 2) throw new ErrorNegocio("El nombre del cliente no es válido.");
     const existente = (await this.leerClientes(true)).find((c) => clave(c.nombre) === clave(limpio));
     if (existente) return { ...existente, creado: false };
@@ -251,7 +251,7 @@ export class Repositorio {
     const fila: Celda[] = new Array(N_COLUMNAS).fill("");
     fila[COL.A] = fmt.fecha === "serial" ? isoASerial(s.fecha) : isoADmy(s.fecha);
     fila[COL.B] = ""; // se llena después
-    fila[COL.C] = sanear(s.cliente, 80).toUpperCase();
+    fila[COL.C] = nombrePropio(sanear(s.cliente, 80));
     fila[COL.D] = sanear(s.recogida);
     fila[COL.E] = sanear(s.entrega);
     const parqueadero = Math.max(0, Math.round(s.parqueadero));
@@ -266,33 +266,59 @@ export class Repositorio {
     fila[COL.O] = "";
 
     const p = this.op.pestanaServicios;
-    const nFila = await this.grid.agregarFila(p, fila);
-    if (nFila < PRIMERA_FILA_DATOS) throw new Error(`La fila agregada (${nFila}) cae en los encabezados.`);
+    // Montos guardados como número: se les pone el formato 18.000.
+    const colsMiles = COLUMNAS_MONTO.filter((c) => fmt.montos[c] === "numero").map((c) => numeroColumna(c));
+    const escribirNo = (n: number) => (fmt.no === "numero" ? n : String(n));
 
-    // Mismo formato visual que la fila anterior (moneda, bordes, fecha...)
-    if (nFila > PRIMERA_FILA_DATOS) {
+    // La fila va en orden de fecha: después del último servicio con fecha igual o anterior.
+    const previas = await this.grid.leer(p, `A${PRIMERA_FILA_DATOS}:B`);
+    const posicion = posicionPorFecha(previas, s.fecha);
+    let no = siguienteNo(previas);
+    fila[COL.B] = escribirNo(no);
+
+    let nFila: number;
+    if (posicion === null) {
+      nFila = await this.grid.agregarFila(p, fila);
+      if (nFila < PRIMERA_FILA_DATOS) throw new Error(`La fila agregada (${nFila}) cae en los encabezados.`);
+      // Mismo formato visual que la fila anterior (bordes, fecha...) y montos con punto de miles.
       try {
-        await this.grid.copiarFormatoFila(p, nFila - 1, nFila, N_COLUMNAS);
+        if (nFila > PRIMERA_FILA_DATOS) await this.grid.copiarFormatoFila(p, nFila - 1, nFila, N_COLUMNAS, colsMiles);
       } catch {
         /* el formato es cosmético; si falla, el dato ya quedó guardado */
       }
+    } else {
+      await this.grid.insertarFila(p, posicion, fila, colsMiles);
+      nFila = posicion;
     }
 
-    const no = await this.calcularConsecutivo(nFila);
-    await this.grid.escribir(p, [{ rangoA1: `B${nFila}`, valores: [[fmt.no === "numero" ? no : String(no)]] }]);
+    // Si alguien guardó al mismo tiempo y tomó el mismo No., uno de los dos toma el siguiente.
+    ({ no, fila: nFila } = await this.asegurarNoUnico(fila, no, nFila, escribirNo));
     return { fila: nFila, no };
   }
 
-  private async calcularConsecutivo(nFila: number): Promise<number> {
-    const columnaB = await this.grid.leer(this.op.pestanaServicios, `B${PRIMERA_FILA_DATOS}:B${nFila}`);
-    let sinNumero = 0;
-    for (let f = nFila - 1; f >= PRIMERA_FILA_DATOS; f--) {
-      const v = columnaB[f - PRIMERA_FILA_DATOS]?.[0];
-      const n = vacio(v) ? null : aPesos(v);
-      if (n !== null && n > 0) return n + sinNumero + 1;
-      sinNumero++;
+  /**
+   * Revisa que el No. no esté repetido. Si dos filas nuevas quedaron con el
+   * mismo, la que esté más abajo toma el siguiente número libre.
+   */
+  private async asegurarNoUnico(
+    fila: Celda[],
+    no: number,
+    nFila: number,
+    escribirNo: (n: number) => Celda,
+  ): Promise<{ no: number; fila: number }> {
+    const p = this.op.pestanaServicios;
+    const igual = (f: Celda[]) =>
+      sanear(f[COL.C]) === sanear(fila[COL.C]) && sanear(f[COL.D]) === sanear(fila[COL.D]) && sanear(f[COL.E]) === sanear(fila[COL.E]);
+    for (let intento = 0; intento < 4; intento++) {
+      const filas = await this.grid.leer(p, `A${PRIMERA_FILA_DATOS}:E`);
+      const conNo = filas.map((f, i) => ({ f, n: PRIMERA_FILA_DATOS + i })).filter((x) => aPesos(x.f[COL.B]) === no);
+      const mia = conNo.filter((x) => igual(x.f)).pop();
+      if (mia) nFila = mia.n;
+      if (conNo.length <= 1 || !mia || conNo[conNo.length - 1].n !== mia.n) return { no, fila: nFila };
+      no = siguienteNo(filas);
+      await this.grid.escribir(p, [{ rangoA1: `B${nFila}`, valores: [[escribirNo(no)]] }]);
     }
-    return sinNumero + 1;
+    return { no, fila: nFila };
   }
 
   /**
@@ -543,3 +569,29 @@ export function interpretarFila(f: Celda[], fila: number): Servicio {
   return s;
 }
 
+
+/** Siguiente No.: el mayor de la columna B más 1. */
+export function siguienteNo(filas: Celda[][]): number {
+  let max = 0;
+  for (const f of filas) {
+    const n = vacio(f[COL.B]) ? null : aPesos(f[COL.B]);
+    if (n !== null && n > max) max = n;
+  }
+  return max + 1;
+}
+
+/**
+ * Fila donde va un servicio para que la hoja quede en orden de fecha:
+ * justo después del último servicio con fecha igual o anterior.
+ * null = al final (lo normal: la fecha es la más reciente).
+ */
+export function posicionPorFecha(filas: Celda[][], fecha: string): number | null {
+  let hayPosteriores = false;
+  for (let i = filas.length - 1; i >= 0; i--) {
+    const f = aIso(filas[i]?.[COL.A] ?? null);
+    if (!f) continue;
+    if (f <= fecha) return hayPosteriores ? PRIMERA_FILA_DATOS + i + 1 : null;
+    hayPosteriores = true;
+  }
+  return hayPosteriores ? PRIMERA_FILA_DATOS : null;
+}

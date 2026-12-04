@@ -60,7 +60,7 @@ describe("agregar servicio", () => {
     expect(r).toEqual({ fila: 4, no: 42 });
     const fila = grid.datos.get(P)![3];
     expect(fila).toEqual([
-      "03-12-2026", 42, "COLSPORTS", "Cl 10 No 43D-20", "Cr 36 No 65B-39", "NO",
+      "03-12-2026", 42, "Colsports", "Cl 10 No 43D-20", "Cr 36 No 65B-39", "NO",
       0, 12000, 0, 121000, "", 8000, "BARBARA", "", "",
     ]);
     // La fila anterior (K y N) no se toca
@@ -205,11 +205,11 @@ describe("clientes nuevos", () => {
     const { repo } = crear([["30-11-2026", 1, "COLSPORTS", "Cl 10", "E1", "NO", 0, 0, 1, "NO"]]);
     await repo.prepararHoja();
     const r = await repo.agregarCliente("  =Tienda Luna ", "Cr 70 No 45-10");
-    expect(r).toEqual({ nombre: "TIENDA LUNA", recogida: "Cr 70 No 45-10", creado: true });
+    expect(r).toEqual({ nombre: "Tienda Luna", recogida: "Cr 70 No 45-10", creado: true });
     expect((await repo.agregarCliente("tienda  luna", "otra")).creado).toBe(false);
     expect(await repo.leerClientes()).toEqual([
       { nombre: "COLSPORTS", recogida: "Cl 10" },
-      { nombre: "TIENDA LUNA", recogida: "Cr 70 No 45-10" },
+      { nombre: "Tienda Luna", recogida: "Cr 70 No 45-10" },
     ]);
   });
 });
@@ -223,5 +223,35 @@ describe("diagnóstico", () => {
     const d = await repo.diagnostico();
     expect(d.filasConDatos).toBe(2);
     expect(d.avisos.join(" ")).toMatch(/más de una columna/);
+  });
+});
+
+describe("orden por fecha, No. único y formato de miles", () => {
+  const filas: Celda[][] = [
+    [46355, 10, "A", "R", "E1"], // 2026-11-30
+    [46356, 11, "A", "R", "E2"], // 2026-12-01
+    [46358, 12, "A", "R", "E3"], // 2026-12-03
+  ];
+
+  it("un servicio con fecha anterior se inserta en su lugar, con el siguiente No.", async () => {
+    const { grid, repo } = crear(filas.map((f) => [...f]));
+    const r = await repo.agregarServicio({ ...nuevo, fecha: "2026-12-01", entrega: "NUEVA" });
+    expect(r).toEqual({ fila: 5, no: 13 });
+    const h = grid.datos.get(P)!;
+    expect(h.slice(2).map((f) => f[4])).toEqual(["E1", "E2", "NUEVA", "E3"]);
+    expect(grid.formatoMiles.get(`${P}!5`)).toEqual([6, 7, 8, 9, 10, 12]);
+  });
+
+  it("la fecha más reciente va al final", async () => {
+    const { grid, repo } = crear(filas.map((f) => [...f]));
+    const r = await repo.agregarServicio({ ...nuevo, fecha: "2026-12-04" });
+    expect(r).toEqual({ fila: 6, no: 13 });
+    expect(grid.formatoMiles.get(`${P}!6`)).toBeDefined();
+  });
+
+  it("escribe el nombre del cliente con mayúscula inicial", async () => {
+    const { grid, repo } = crear([]);
+    await repo.agregarServicio({ ...nuevo, cliente: "NATALIA OBANDO" });
+    expect(grid.datos.get(P)![2][2]).toBe("Natalia Obando");
   });
 });

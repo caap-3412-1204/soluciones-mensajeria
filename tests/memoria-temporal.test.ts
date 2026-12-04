@@ -21,7 +21,7 @@ describe("memoria temporal y reintentos", () => {
     await repo.leerClientes();
     expect(leer).toHaveBeenCalledTimes(1);
     await repo.agregarCliente("NUEVO", "Cl 2");
-    expect((await repo.leerClientes()).map((c) => c.nombre)).toEqual(["ACME", "NUEVO"]);
+    expect((await repo.leerClientes()).map((c) => c.nombre)).toEqual(["ACME", "Nuevo"]);
   });
 
   it("reintenta cuando Google pide esperar (429)", async () => {

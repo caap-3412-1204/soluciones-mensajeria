@@ -9,6 +9,8 @@ export class MemoriaGridApi implements GridApi {
   readonly datos = new Map<string, Celda[][]>();
   /** Registro de copias de formato, útil en pruebas. */
   readonly formatosCopiados: { pestana: string; origen: number; destino: number }[] = [];
+  /** Registro de celdas con formato de miles: "pestana!fila" -> columnas. */
+  readonly formatoMiles = new Map<string, number[]>();
 
   constructor(
     inicial: Record<string, Celda[][]> = {},
@@ -84,7 +86,15 @@ export class MemoriaGridApi implements GridApi {
     this.datos.set(titulo, []);
   }
 
-  async copiarFormatoFila(pestana: string, origen: number, destino: number) {
+  async copiarFormatoFila(pestana: string, origen: number, destino: number, _n: number, columnasMiles?: number[]) {
     this.formatosCopiados.push({ pestana, origen, destino });
+    if (columnasMiles?.length) this.formatoMiles.set(`${pestana}!${destino}`, columnasMiles);
+  }
+
+  async insertarFila(pestana: string, fila: number, valores: Celda[], columnasMiles?: number[]) {
+    const h = this.hoja(pestana);
+    while (h.length < fila - 1) h.push([]);
+    h.splice(fila - 1, 0, [...valores]);
+    if (columnasMiles?.length) this.formatoMiles.set(`${pestana}!${fila}`, columnasMiles);
   }
 }

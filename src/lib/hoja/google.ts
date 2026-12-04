@@ -135,7 +135,62 @@ export class GoogleGridApi implements GridApi {
     this.cachePestanas = null;
   }
 
-  async copiarFormatoFila(pestana: string, filaOrigen: number, filaDestino: number, nCols: number): Promise<void> {
+  /** Pone el formato 18.000 (separador de miles) en esas columnas de una fila. */
+  private formatoMiles(sheetId: number, fila: number, columnas: number[] = []): sheets_v4.Schema$Request[] {
+    return columnas.map((c) => ({
+      repeatCell: {
+        range: { sheetId, startRowIndex: fila - 1, endRowIndex: fila, startColumnIndex: c - 1, endColumnIndex: c },
+        cell: { userEnteredFormat: { numberFormat: { type: "NUMBER", pattern: "#,##0" } } },
+        fields: "userEnteredFormat.numberFormat",
+      },
+    }));
+  }
+
+  async insertarFila(pestana: string, fila: number, valores: Celda[], columnasMiles?: number[]): Promise<void> {
+    const p = (await this.pestanas()).find((x) => x.titulo === pestana);
+    if (!p) throw new ErrorApp(`No existe la pestaña "${pestana}".`, 404);
+    const celdas: sheets_v4.Schema$CellData[] = valores.map((v) =>
+      typeof v === "number"
+        ? { userEnteredValue: { numberValue: v } }
+        : v === null || v === undefined || v === ""
+          ? {}
+          : { userEnteredValue: { stringValue: String(v) } },
+    );
+    // Insertar y escribir en la misma operación: nadie puede mover la fila entre los dos pasos.
+    await conReintento(
+      () =>
+        this.api.spreadsheets.batchUpdate({
+          spreadsheetId: this.spreadsheetId,
+          requestBody: {
+            requests: [
+              {
+                insertDimension: {
+                  range: { sheetId: p.id, dimension: "ROWS", startIndex: fila - 1, endIndex: fila },
+                  inheritFromBefore: fila > 3,
+                },
+              },
+              {
+                updateCells: {
+                  start: { sheetId: p.id, rowIndex: fila - 1, columnIndex: 0 },
+                  rows: [{ values: celdas }],
+                  fields: "userEnteredValue",
+                },
+              },
+              ...this.formatoMiles(p.id, fila, columnasMiles),
+            ],
+          },
+        }),
+      true,
+    );
+  }
+
+  async copiarFormatoFila(
+    pestana: string,
+    filaOrigen: number,
+    filaDestino: number,
+    nCols: number,
+    columnasMiles?: number[],
+  ): Promise<void> {
     const p = (await this.pestanas()).find((x) => x.titulo === pestana);
     if (!p) return;
     const rango = (fila: number) => ({
@@ -156,6 +211,7 @@ export class GoogleGridApi implements GridApi {
               pasteType: "PASTE_FORMAT",
             },
           },
+          ...this.formatoMiles(p.id, filaDestino, columnasMiles),
         ],
       },
     }));

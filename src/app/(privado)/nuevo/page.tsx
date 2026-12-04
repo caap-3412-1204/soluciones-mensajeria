@@ -230,7 +230,8 @@ export default function NuevoServicio() {
           const b = nuevoBorrador(grupo, {
             cliente,
             colaborador: m.colaborador,
-            fecha: e.fecha ?? cat.hoy,
+            // Sin fecha en el mensaje no se inventa: queda vacía para escribirla.
+            fecha: e.fecha ?? "",
             parqueadero: e.parqueadero,
             recogida: e.recogida ?? recogidaHabitual(cliente),
             entrega: e.entrega ?? "",
@@ -254,6 +255,7 @@ export default function NuevoServicio() {
               });
           }
           if (!cliente && !nombreLeido) av.push(`${grupo}, envío ${k + 1}: elige el cliente.`);
+          if (!e.fecha) av.push(`${grupo}, envío ${k + 1}: el mensaje no dice la fecha; escríbela.`);
         });
       });
       setAvisos(av);
@@ -333,9 +335,14 @@ export default function NuevoServicio() {
   }
 
   async function guardarTodos() {
-    // Uno por uno, en orden, para que los No. queden consecutivos.
+    // Uno por uno y en orden de fecha, para que los No. queden consecutivos.
     // Si uno tiene datos incompletos se salta y se sigue con los demás.
-    for (const b of borradores.filter((x) => x.estado === "editando" || x.estado === "error")) {
+    const porGuardar = borradores
+      .filter((x) => x.estado === "editando" || x.estado === "error")
+      .map((b, i) => ({ b, i }))
+      .sort((x, y) => (x.b.fecha || "9999").localeCompare(y.b.fecha || "9999") || x.i - y.i)
+      .map((x) => x.b);
+    for (const b of porGuardar) {
       await guardar(b);
     }
   }

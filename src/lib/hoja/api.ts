@@ -26,8 +26,23 @@ export interface GridApi {
   /** Escribe valores tal cual (RAW: nunca se interpretan como fórmula). */
   escribir(pestana: string, celdas: { rangoA1: string; valores: Celda[][] }[]): Promise<void>;
   crearPestana(titulo: string): Promise<void>;
-  /** Copia solo el formato (no los valores) de una fila a otra, columnas 1..nCols. */
-  copiarFormatoFila(pestana: string, filaOrigen: number, filaDestino: number, nCols: number): Promise<void>;
+  /**
+   * Copia solo el formato (no los valores) de una fila a otra, columnas 1..nCols.
+   * columnasMiles (1 = A): celdas a las que además se pone el formato 18.000.
+   */
+  copiarFormatoFila(
+    pestana: string,
+    filaOrigen: number,
+    filaDestino: number,
+    nCols: number,
+    columnasMiles?: number[],
+  ): Promise<void>;
+  /**
+   * Inserta una fila nueva en la posición `fila` (las de abajo bajan una) con
+   * esos valores, en UNA sola operación. Toma el formato de la fila de arriba
+   * y pone el formato 18.000 en columnasMiles (1 = A).
+   */
+  insertarFila(pestana: string, fila: number, valores: Celda[], columnasMiles?: number[]): Promise<void>;
 }
 
 /** 1 -> "A", 15 -> "O" */
