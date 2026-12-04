@@ -27,11 +27,11 @@ describe("mensajes con rótulos", () => {
     expect(enviosRotulados(DOS)).toEqual([
       {
         cliente: "Natalia Obando", fecha: "2026-11-30", recogida: "Calle84 # 50a 66 santamaría",
-        entrega: "Diagonal 75b. 8_22 Centro integral rodeo plaza", parqueadero: null, hayParqueadero: false, valor: 14000, recaudo: null,
+        entrega: "Diagonal 75b. 8_22 Centro integral rodeo plaza", parqueadero: null, hayParqueadero: false, valor: 14000, recaudo: null, mencionaCobro: false,
       },
       {
         cliente: "frutalisima", fecha: "2026-11-30", recogida: "central mayorista",
-        entrega: "Cll 112 76 D 13", parqueadero: 3000, hayParqueadero: true, valor: 14000, recaudo: null,
+        entrega: "Cll 112 76 D 13", parqueadero: 3000, hayParqueadero: true, valor: 14000, recaudo: null, mencionaCobro: false,
       },
     ]);
   });
@@ -112,5 +112,30 @@ describe("se cobraron", () => {
       ["Cr 63B No 40A Sur-48 San Antonio de Prado", 18000, 199900],
       ["Cl 36D Sur No 24-57", 12000, 340000],
     ]);
+  });
+});
+
+describe("recaudo en 0 cuando no se habla de cobro", () => {
+  it("con IA: sin mención de cobro el recaudo queda en 0", () => {
+    const avisos: string[] = [];
+    const r = validarEnvios(
+      [{ cliente: null, fecha: null, hayParqueadero: false, parqueadero: null, entrega: "Cr 35 No 8A-17", recogida: null, recaudo: null, envio: 17000, sinRecaudo: false }],
+      "Cliente Natalia Obando\nRecoger Cll 112 76 D 13\nEntregar Cra 35 8 a 17 Provenza $17.000",
+      avisos,
+    );
+    expect(r[0].recaudo).toBe(0);
+  });
+
+  it("con IA: solo el envío que dice 'se cobraron' lleva recaudo", () => {
+    const texto = "Cliente A\nEntregar Cl 1 $12.000\n\nCliente B\nEntregar Cl 2 $15.000\nSe cobraron 80.000";
+    const r = validarEnvios(
+      [
+        { cliente: "A", fecha: null, hayParqueadero: false, parqueadero: null, entrega: "Cl 1", recogida: null, recaudo: null, envio: 12000, sinRecaudo: false },
+        { cliente: "B", fecha: null, hayParqueadero: false, parqueadero: null, entrega: "Cl 2", recogida: null, recaudo: null, envio: 15000, sinRecaudo: false },
+      ],
+      texto,
+      [],
+    );
+    expect(r.map((e) => e.recaudo)).toEqual([0, 80000]);
   });
 });

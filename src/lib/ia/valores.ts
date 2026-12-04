@@ -79,10 +79,17 @@ export interface EnvioRotulado {
   valor: number | null;
   /** Dinero cobrado al cliente final ("Se cobraron 199.900"); null si no lo dice. */
   recaudo: number | null;
+  /** El bloque de este envío habla de cobrar algo (aunque no se lea el valor). */
+  mencionaCobro: boolean;
 }
 
 /** Frase de cobro: "se cobraron 199.900", "cobrar $50.000", "recaudo 80.000", "contraentrega 120.000". */
 export const R_COBRO = /(?:se\s+)?(?:cobr[a-z]*|recaud[a-z]*|contra\s*entrega)\s*:?\s*(?:de\s+)?\$?\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,})(?:\s*(?:pesos|cop))?/i;
+
+/** true si el texto habla de cobrarle algo al cliente final. */
+export function hablaDeCobro(t: string): boolean {
+  return /cobr|recaud|contra\s*entrega|producto/i.test(t);
+}
 
 /** Valor de la frase de cobro en un texto, o null. */
 export function cobroEnTexto(t: string): number | null {
@@ -123,7 +130,7 @@ export function enviosRotulados(texto: string): EnvioRotulado[] {
   return bloques
     .filter((b) => b.some((l) => R_ENTREGAR.test(l)))
     .map((b) => {
-      const e: EnvioRotulado = { cliente: null, fecha: null, recogida: null, entrega: null, parqueadero: null, hayParqueadero: false, valor: null, recaudo: null };
+      const e: EnvioRotulado = { cliente: null, fecha: null, recogida: null, entrega: null, parqueadero: null, hayParqueadero: false, valor: null, recaudo: null, mencionaCobro: hablaDeCobro(b.join(" ")) };
       const extra: string[] = [];
       for (const l of b) {
         let m: RegExpMatchArray | null;

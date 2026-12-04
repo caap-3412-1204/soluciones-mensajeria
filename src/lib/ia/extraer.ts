@@ -1,6 +1,6 @@
 import { aIso, clave } from "../formato";
 import { limpiarDatosPersonales } from "./privacidad";
-import { apareceEnTexto, enviosRotulados, sinValores, valoresPorReglas } from "./valores";
+import { apareceEnTexto, enviosRotulados, hablaDeCobro, sinValores, valoresPorReglas } from "./valores";
 
 /** Un envío leído de un mensaje. null = no se sabe; el usuario lo llena. */
 export interface EnvioExtraido {
@@ -94,8 +94,6 @@ export async function extraerLote(mensajes: MensajeEntrada[], ia: LlamadaIA | nu
 function porReglas(m: MensajeEntrada): ResultadoMensaje {
   const rotulados = enviosRotulados(m.texto);
   if (rotulados.length) {
-    // Si el mensaje no habla de cobrar nada, el recaudo es 0.
-    const hablaDeCobro = /cobr|recaud|contra\s*entrega|producto|pago/i.test(m.texto);
     return {
       id: m.id,
       negocio: null,
@@ -105,7 +103,8 @@ function porReglas(m: MensajeEntrada): ResultadoMensaje {
         parqueadero: e.hayParqueadero ? e.parqueadero : 0,
         entrega: e.entrega,
         recogida: e.recogida,
-        recaudo: e.recaudo ?? (hablaDeCobro ? null : 0),
+        // Si el envío no habla de cobrar nada, el recaudo es 0.
+        recaudo: e.recaudo ?? (e.mencionaCobro ? null : 0),
         envio: e.valor,
       })),
       fuente: "reglas",
@@ -166,8 +165,10 @@ export function validarEnvios(lista: unknown, textoLimpio: string, avisos: strin
     const cobroRotulado = mismoOrden ? rotulados[i].recaudo : null;
     if (cobroRotulado !== null && (recaudo === null || recaudo === 0)) recaudo = cobroRotulado;
     if (cobroRotulado !== null && envio === cobroRotulado) envio = mismoOrden ? rotulados[i].valor : null;
-    // Si el mensaje no menciona recaudo, el recaudo es 0.
+    // Si el envío (o el mensaje) no menciona ningún cobro, el recaudo es 0.
     if (recaudo === null && e?.sinRecaudo === true) recaudo = 0;
+    const mencionaCobro = mismoOrden ? rotulados[i].mencionaCobro : hablaDeCobro(textoLimpio);
+    if (recaudo === null && !mencionaCobro) recaudo = 0;
 
     // Parqueadero: va aparte (columna F), no se suma al envío.
     let parqueadero: number | null = e?.hayParqueadero === true ? null : 0;
