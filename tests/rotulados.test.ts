@@ -27,11 +27,11 @@ describe("mensajes con rótulos", () => {
     expect(enviosRotulados(DOS)).toEqual([
       {
         cliente: "Natalia Obando", fecha: "2026-11-30", recogida: "Calle84 # 50a 66 santamaría",
-        entrega: "Diagonal 75b. 8_22 Centro integral rodeo plaza", parqueadero: null, hayParqueadero: false, valor: 14000,
+        entrega: "Diagonal 75b. 8_22 Centro integral rodeo plaza", parqueadero: null, hayParqueadero: false, valor: 14000, recaudo: null,
       },
       {
         cliente: "frutalisima", fecha: "2026-11-30", recogida: "central mayorista",
-        entrega: "Cll 112 76 D 13", parqueadero: 3000, hayParqueadero: true, valor: 14000,
+        entrega: "Cll 112 76 D 13", parqueadero: 3000, hayParqueadero: true, valor: 14000, recaudo: null,
       },
     ]);
   });
@@ -72,5 +72,45 @@ Entregar calle 67 sur No 45 -05 big boy sabaneta $14.000`);
     expect(fechaApareceEnTexto("2026-11-30", "Fecha 30 noviembre 2026")).toBe(true);
     expect(fechaApareceEnTexto("2026-11-30", "fecha 30/11/2026")).toBe(true);
     expect(fechaApareceEnTexto("2026-11-29", "Fecha 30 noviembre 2026")).toBe(false);
+  });
+});
+
+// Mensaje real: "Se cobraron X" es el recaudo, no parte de la dirección.
+const ZONA_FIT = `Cliente zona fit 
+Fecha 01 diciembre 2026
+Recoger carrera 67 No 78-280 bodega la 67
+Entregar Cra 63b #40 a sur -48 san Antonio de prado  $18.000
+Se cobraron 199.900 
+
+
+Cliente zona fit 
+Fecha 01 diciembre 2026
+Recoger carrera 67 No 78-280 bodega la 67
+Entregar Cll 36 d sur # 24 -57 $12.000
+Se cobraron 340.000`;
+
+describe("se cobraron", () => {
+  it("sin IA: el cobro va al recaudo y no a la dirección", async () => {
+    const r = await extraerLote([{ id: "1", texto: ZONA_FIT }], null);
+    expect(r.mensajes[0].envios.map((e) => [e.cliente, e.fecha, e.entrega, e.envio, e.recaudo])).toEqual([
+      ["ZONA FIT", "2026-12-01", "Cra 63b #40 a sur -48 san Antonio de prado", 18000, 199900],
+      ["ZONA FIT", "2026-12-01", "Cll 36 d sur # 24 -57", 12000, 340000],
+    ]);
+  });
+
+  it("con IA: si la IA deja el cobro en la dirección, se corrige", () => {
+    const avisos: string[] = [];
+    const r = validarEnvios(
+      [
+        { cliente: "zona fit", fecha: "2026-12-01", hayParqueadero: false, parqueadero: null, entrega: "Cr 63B No 40A Sur-48 San Antonio de Prado Se cobraron 199.900", recogida: "Cr 67 No 78-280", recaudo: null, envio: 18000, sinRecaudo: false },
+        { cliente: "zona fit", fecha: "2026-12-01", hayParqueadero: false, parqueadero: null, entrega: "Cl 36D Sur No 24-57", recogida: "Cr 67 No 78-280", recaudo: null, envio: 12000, sinRecaudo: true },
+      ],
+      ZONA_FIT,
+      avisos,
+    );
+    expect(r.map((e) => [e.entrega, e.envio, e.recaudo])).toEqual([
+      ["Cr 63B No 40A Sur-48 San Antonio de Prado", 18000, 199900],
+      ["Cl 36D Sur No 24-57", 12000, 340000],
+    ]);
   });
 });

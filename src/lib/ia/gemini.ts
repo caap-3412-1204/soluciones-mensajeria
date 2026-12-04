@@ -14,7 +14,7 @@ Por cada envío:
 - hayParqueadero: true si menciona parqueadero. parqueadero: su valor si lo dice; si no, null.
 - entrega: dirección normalizada + barrio + ciudad. Cr=Carrera, Cl=Calle, Av, Dg=Diagonal, Tv=Transversal, Cq=Circular. "#" -> " No ". Letra pegada en mayúscula y guion: 65b -39 -> 65B-39. Conserva Int/Apto/Torre/Bloque con número. Omite referencias (arriba del éxito, tercer piso, casa). Tildes correctas (Medellín, Itagüí). Sin dirección: null.
 - recogida: solo si el mensaje dice dónde recoger; si no, null. Mismo formato.
-- recaudo: valor del producto a cobrar contraentrega; null si no se cobra.
+- recaudo: valor del producto a cobrar contraentrega ("Se cobraron 199.900" -> 199900); null si no se cobra. Nunca va en la dirección.
 - envio: valor del envío o domicilio; null si no aparece.
 - sinRecaudo: true solo si es claro que no hay nada que cobrar.
 "$121.000 + $12.000": producto 121000, envío 12000. "Transferencia/pago contraentrega" = sí hay recaudo. Nunca inventes: si dudas, null. No incluyas nombres, cédulas, teléfonos ni correos.

@@ -1,6 +1,6 @@
 import { aIso, clave } from "../formato";
 import { limpiarDatosPersonales } from "./privacidad";
-import { apareceEnTexto, enviosRotulados, valoresPorReglas } from "./valores";
+import { apareceEnTexto, enviosRotulados, sinValores, valoresPorReglas } from "./valores";
 
 /** Un envío leído de un mensaje. null = no se sabe; el usuario lo llena. */
 export interface EnvioExtraido {
@@ -105,7 +105,7 @@ function porReglas(m: MensajeEntrada): ResultadoMensaje {
         parqueadero: e.hayParqueadero ? e.parqueadero : 0,
         entrega: e.entrega,
         recogida: e.recogida,
-        recaudo: hablaDeCobro ? null : 0,
+        recaudo: e.recaudo ?? (hablaDeCobro ? null : 0),
         envio: e.valor,
       })),
       fuente: "reglas",
@@ -148,6 +148,9 @@ export function validarNegocio(v: unknown, textoLimpio: string): string | null {
 export function validarEnvios(lista: unknown, textoLimpio: string, avisos: string[]): EnvioExtraido[] {
   if (!Array.isArray(lista)) return [];
   const salida: EnvioExtraido[] = [];
+  // Respaldo por rótulos: si la IA no vio "Se cobraron X", se toma de aquí.
+  const rotulados = enviosRotulados(textoLimpio);
+  const mismoOrden = rotulados.length === lista.length;
   lista.slice(0, 20).forEach((e: Record<string, unknown>, i) => {
     const n = lista.length > 1 ? ` (envío ${i + 1})` : "";
     let recaudo = entero(e?.recaudo);
@@ -160,6 +163,9 @@ export function validarEnvios(lista: unknown, textoLimpio: string, avisos: strin
       avisos.push(`El valor del envío leído${n} no aparece en el mensaje; se dejó vacío.`);
       envio = null;
     }
+    const cobroRotulado = mismoOrden ? rotulados[i].recaudo : null;
+    if (cobroRotulado !== null && (recaudo === null || recaudo === 0)) recaudo = cobroRotulado;
+    if (cobroRotulado !== null && envio === cobroRotulado) envio = mismoOrden ? rotulados[i].valor : null;
     // Si el mensaje no menciona recaudo, el recaudo es 0.
     if (recaudo === null && e?.sinRecaudo === true) recaudo = 0;
 
@@ -176,14 +182,16 @@ export function validarEnvios(lista: unknown, textoLimpio: string, avisos: strin
     let fecha = typeof e?.fecha === "string" ? aIso(e.fecha) : null;
     if (fecha && !fechaApareceEnTexto(fecha, textoLimpio)) fecha = null;
 
-    const entrega = texto(e?.entrega);
+    // La dirección nunca lleva valores ni "se cobraron ...".
+    const entregaIA = texto(e?.entrega);
+    const entrega = entregaIA ? sinValores(entregaIA) : null;
     if (!entrega) avisos.push(`No se pudo leer la dirección de entrega${n}.`);
     salida.push({
       cliente: validarNegocio(e?.cliente, textoLimpio),
       fecha,
       parqueadero,
       entrega,
-      recogida: texto(e?.recogida),
+      recogida: ((r) => (r ? sinValores(r) : null))(texto(e?.recogida)),
       recaudo,
       envio,
     });

@@ -77,11 +77,26 @@ export interface EnvioRotulado {
   parqueadero: number | null;
   hayParqueadero: boolean;
   valor: number | null;
+  /** Dinero cobrado al cliente final ("Se cobraron 199.900"); null si no lo dice. */
+  recaudo: number | null;
 }
 
-/** Quita valores en pesos pegados a una dirección: "calle 67 sur ... $14.000" -> "calle 67 sur ...". */
-function sinValores(s: string): string | null {
-  const limpio = s.replace(/\$\s*[\d.,]+/g, "").replace(/\s+/g, " ").trim();
+/** Frase de cobro: "se cobraron 199.900", "cobrar $50.000", "recaudo 80.000", "contraentrega 120.000". */
+export const R_COBRO = /(?:se\s+)?(?:cobr[a-z]*|recaud[a-z]*|contra\s*entrega)\s*:?\s*(?:de\s+)?\$?\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,})(?:\s*(?:pesos|cop))?/i;
+
+/** Valor de la frase de cobro en un texto, o null. */
+export function cobroEnTexto(t: string): number | null {
+  const m = t.match(R_COBRO);
+  return m ? parseInt(m[1].replace(/[.,]/g, ""), 10) : null;
+}
+
+/** Quita de una dirección los valores en pesos y la frase de cobro pegados a ella. */
+export function sinValores(s: string): string | null {
+  const limpio = s
+    .replace(new RegExp(R_COBRO.source, "gi"), "")
+    .replace(/\$\s*[\d.,]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
   return limpio || null;
 }
 
@@ -108,10 +123,14 @@ export function enviosRotulados(texto: string): EnvioRotulado[] {
   return bloques
     .filter((b) => b.some((l) => R_ENTREGAR.test(l)))
     .map((b) => {
-      const e: EnvioRotulado = { cliente: null, fecha: null, recogida: null, entrega: null, parqueadero: null, hayParqueadero: false, valor: null };
+      const e: EnvioRotulado = { cliente: null, fecha: null, recogida: null, entrega: null, parqueadero: null, hayParqueadero: false, valor: null, recaudo: null };
       const extra: string[] = [];
       for (const l of b) {
         let m: RegExpMatchArray | null;
+        // "Se cobraron 199.900" puede venir solo o pegado a la dirección.
+        const cobro = cobroEnTexto(l);
+        if (cobro !== null) e.recaudo = cobro;
+        if (cobro !== null && R_COBRO.test(l) && !R_ENTREGAR.test(l) && !R_RECOGER.test(l)) continue;
         if ((m = l.match(R_CLIENTE))) e.cliente = m[1].trim() || null;
         else if ((m = l.match(R_FECHA))) e.fecha = fechaEnTexto(m[1]);
         else if ((m = l.match(R_RECOGER))) e.recogida = sinValores(m[1]);
@@ -122,11 +141,12 @@ export function enviosRotulados(texto: string): EnvioRotulado[] {
           e.parqueadero = n.length ? n[0] : null;
         } else extra.push(l);
       }
-      // Valor: el último monto con "$", o el último monto de las líneas sin rótulo.
-      const conPesos = [...b.join(" ").matchAll(/\$\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,})/g)].map((m) => parseInt(m[1].replace(/[.,]/g, ""), 10));
+      // Valor del envío: el último monto con "$" (sin contar el del cobro).
+      const sinCobro = b.map((l) => l.replace(new RegExp(R_COBRO.source, "gi"), "")).join(" ");
+      const conPesos = [...sinCobro.matchAll(/\$\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,})/g)].map((m) => parseInt(m[1].replace(/[.,]/g, ""), 10));
       if (conPesos.length) e.valor = conPesos[conPesos.length - 1];
       // Texto sin rótulo después de "Entregar" suele ser parte de la dirección (barrio, edificio).
-      const complemento = extra.map((l) => l.replace(/\$\s*[\d.,]+/g, "").trim()).filter((l) => l && !/^\d/.test(l));
+      const complemento = extra.map((l) => sinValores(l) ?? "").filter((l) => l && !/^\d/.test(l));
       if (e.entrega && complemento.length) e.entrega = `${e.entrega} ${complemento.join(" ")}`.trim();
       return e;
     });
