@@ -1,9 +1,14 @@
-import { clave } from "../formato";
+import { aIso, clave, miles } from "../formato";
 import { limpiarDatosPersonales } from "./privacidad";
-import { apareceEnTexto, valoresPorReglas } from "./valores";
+import { apareceEnTexto, enviosRotulados, valoresPorReglas } from "./valores";
 
 /** Un envío leído de un mensaje. null = no se sabe; el usuario lo llena. */
 export interface EnvioExtraido {
+  /** Cliente (negocio) de este envío, si el mensaje lo dice; si no, el del mensaje. */
+  cliente: string | null;
+  /** Fecha del servicio (aaaa-mm-dd) si el mensaje la indica. */
+  fecha: string | null;
+  parqueadero: boolean;
   entrega: string | null;
   /** Recogida solo si el mensaje la indica explícitamente (recogida puntual). */
   recogida: string | null;
@@ -86,11 +91,33 @@ export async function extraerLote(mensajes: MensajeEntrada[], ia: LlamadaIA | nu
 }
 
 function porReglas(m: MensajeEntrada): ResultadoMensaje {
+  const rotulados = enviosRotulados(m.texto);
+  if (rotulados.length) {
+    // Si el mensaje no habla de cobrar nada, el recaudo es 0.
+    const hablaDeCobro = /cobr|recaud|contra\s*entrega|producto|pago/i.test(m.texto);
+    return {
+      id: m.id,
+      negocio: null,
+      envios: rotulados.map((e) => ({
+        cliente: e.cliente ? e.cliente.toUpperCase() : null,
+        fecha: e.fecha,
+        parqueadero: e.hayParqueadero,
+        entrega: e.entrega,
+        recogida: e.recogida,
+        recaudo: hablaDeCobro ? null : 0,
+        envio: e.valor !== null && e.parqueadero ? e.valor + e.parqueadero : e.valor,
+      })),
+      fuente: "reglas",
+      avisos: [
+        "Se leyó por rótulos (sin IA): normaliza la dirección, revisa el valor (incluye el parqueadero si lo hay) y el recaudo.",
+      ],
+    };
+  }
   const r = valoresPorReglas(m.texto);
   return {
     id: m.id,
     negocio: null,
-    envios: [{ entrega: null, recogida: null, recaudo: r.recaudo, envio: r.envio }],
+    envios: [{ cliente: null, fecha: null, parqueadero: false, entrega: null, recogida: null, recaudo: r.recaudo, envio: r.envio }],
     fuente: "reglas",
     avisos: ["Revisa la dirección de entrega y los valores."],
   };
@@ -134,9 +161,51 @@ export function validarEnvios(lista: unknown, textoLimpio: string, avisos: strin
     }
     // Si el mensaje no menciona recaudo, el recaudo es 0.
     if (recaudo === null && e?.sinRecaudo === true) recaudo = 0;
+
+    // Parqueadero: el valor del servicio lo incluye.
+    let parqueadero = e?.hayParqueadero === true;
+    const valorParqueadero = entero(e?.parqueadero);
+    if (valorParqueadero !== null && valorParqueadero > 0) {
+      if (apareceEnTexto(valorParqueadero, textoLimpio)) {
+        parqueadero = true;
+        if (envio !== null) {
+          avisos.push(
+            `Se sumó el parqueadero (${miles(valorParqueadero)}) al valor del servicio${n}: ` +
+              `${miles(envio)} + ${miles(valorParqueadero)} = ${miles(envio + valorParqueadero)}. Revisa.`,
+          );
+          envio += valorParqueadero;
+        }
+      } else {
+        avisos.push(`El valor del parqueadero leído${n} no aparece en el mensaje; revisa el valor del servicio.`);
+      }
+    }
+
+    let fecha = typeof e?.fecha === "string" ? aIso(e.fecha) : null;
+    if (fecha && !fechaApareceEnTexto(fecha, textoLimpio)) fecha = null;
+
     const entrega = texto(e?.entrega);
     if (!entrega) avisos.push(`No se pudo leer la dirección de entrega${n}.`);
-    salida.push({ entrega, recogida: texto(e?.recogida), recaudo, envio });
+    salida.push({
+      cliente: validarNegocio(e?.cliente, textoLimpio),
+      fecha,
+      parqueadero,
+      entrega,
+      recogida: texto(e?.recogida),
+      recaudo,
+      envio,
+    });
   });
   return salida;
+}
+
+const MESES = ["ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC"];
+
+/** La fecha leída solo se acepta si su día y su mes aparecen escritos en el mensaje. */
+export function fechaApareceEnTexto(iso: string, textoLimpio: string): boolean {
+  const [, m, d] = iso.split("-").map(Number);
+  const t = textoLimpio.toUpperCase();
+  const dia = new RegExp(`(^|\\D)0?${d}(\\D|$)`).test(t);
+  const mesNombre = t.normalize("NFD").includes(MESES[m - 1]);
+  const mesNumero = new RegExp(`(^|\\D)0?${d}[-/.]0?${m}([-/.]|\\D|$)`).test(t);
+  return dia && (mesNombre || mesNumero);
 }

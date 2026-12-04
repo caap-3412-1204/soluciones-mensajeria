@@ -42,7 +42,9 @@ describe("validación de la respuesta de la IA", () => {
       MENSAJE_A,
       avisos,
     );
-    expect(r).toEqual([{ entrega: "Cr 36 No 65B-39 Villa Hermosa Medellín", recogida: null, recaudo: null, envio: 12000 }]);
+    expect(r).toEqual([
+      { cliente: null, fecha: null, parqueadero: false, entrega: "Cr 36 No 65B-39 Villa Hermosa Medellín", recogida: null, recaudo: null, envio: 12000 },
+    ]);
     expect(avisos.join()).toMatch(/recaudo/);
   });
   it("recaudo 0 cuando el mensaje no menciona cobro", () => {
@@ -97,7 +99,9 @@ describe("extracción por lote", () => {
       throw new Error("sin cuota");
     });
     expect(r.mensajes[0].fuente).toBe("reglas");
-    expect(r.mensajes[0].envios).toEqual([{ entrega: null, recogida: null, recaudo: 121000, envio: 15000 }]);
+    expect(r.mensajes[0].envios).toEqual([
+      { cliente: null, fecha: null, parqueadero: false, entrega: null, recogida: null, recaudo: 121000, envio: 15000 },
+    ]);
     expect(r.avisos.join()).toMatch(/sin cuota/);
   });
 

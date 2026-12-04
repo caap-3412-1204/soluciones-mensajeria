@@ -27,9 +27,17 @@ type Borrador = {
 };
 
 /** Cliente detectado en un mensaje que no está en CLIENTES. */
-type Sugerencia = { grupo: string; nombre: string; recogida: string };
+type Sugerencia = { grupo: string; nombre: string; recogida: string; ids: number[] };
 
-type EnvioIA = { entrega: string | null; recogida: string | null; recaudo: number | null; envio: number | null };
+type EnvioIA = {
+  cliente: string | null;
+  fecha: string | null;
+  parqueadero: boolean;
+  entrega: string | null;
+  recogida: string | null;
+  recaudo: number | null;
+  envio: number | null;
+};
 type ResultadoIA = { id: string; negocio: string | null; envios: EnvioIA[]; fuente: string; avisos: string[] };
 
 let siguienteId = 1;
@@ -214,30 +222,34 @@ export default function NuevoServicio() {
         const grupo = `Mensaje ${n}`;
         res.avisos.forEach((a) => av.push(`${grupo}: ${a}`));
 
-        let cliente = m.cliente;
-        if (!cliente && res.negocio) {
-          const existente = buscarCliente(cat.clientes, res.negocio);
-          if (existente) {
-            cliente = existente.nombre;
-            av.push(`${grupo}: se detectó el cliente ${existente.nombre}.`);
-          } else {
-            sugs.push({ grupo, nombre: res.negocio, recogida: res.envios.find((e) => e.recogida)?.recogida ?? "" });
-          }
-        }
-        if (!cliente && !res.negocio) av.push(`${grupo}: elige el cliente en cada envío.`);
+        // Cliente del mensaje: el elegido en pantalla, o el negocio detectado.
+        const delMensaje = m.cliente || buscarCliente(cat.clientes, res.negocio)?.nombre || "";
+        if (!m.cliente && delMensaje) av.push(`${grupo}: se detectó el cliente ${delMensaje}.`);
 
-        res.envios.forEach((e) =>
-          nuevos.push(
-            nuevoBorrador(grupo, {
-              cliente,
-              colaborador: m.colaborador,
-              recogida: e.recogida ?? recogidaHabitual(cliente),
-              entrega: e.entrega ?? "",
-              recaudo: e.recaudo,
-              valor: e.envio,
-            }),
-          ),
-        );
+        res.envios.forEach((e, k) => {
+          // Cada envío puede traer su propio cliente ("Cliente X ...").
+          const nombreLeido = m.cliente ? null : e.cliente ?? (delMensaje ? null : res.negocio);
+          const existente = nombreLeido ? buscarCliente(cat.clientes, nombreLeido) : undefined;
+          const cliente = m.cliente || existente?.nombre || (e.cliente ? "" : delMensaje);
+          const b = nuevoBorrador(grupo, {
+            cliente,
+            colaborador: m.colaborador,
+            fecha: e.fecha ?? cat.hoy,
+            parqueadero: e.parqueadero ? "SI" : "NO",
+            recogida: e.recogida ?? recogidaHabitual(cliente),
+            entrega: e.entrega ?? "",
+            recaudo: e.recaudo,
+            valor: e.envio,
+          });
+          nuevos.push(b);
+          if (existente && e.cliente) av.push(`${grupo}, envío ${k + 1}: se detectó el cliente ${existente.nombre}.`);
+          if (!cliente && nombreLeido) {
+            const s = sugs.find((x) => x.grupo === grupo && clave(x.nombre) === clave(nombreLeido));
+            if (s) s.ids.push(b.id);
+            else sugs.push({ grupo, nombre: nombreLeido.toUpperCase(), recogida: e.recogida ?? "", ids: [b.id] });
+          }
+          if (!cliente && !nombreLeido) av.push(`${grupo}, envío ${k + 1}: elige el cliente.`);
+        });
       });
       setAvisos(av);
       setSugerencias((s) => [...s, ...sugs]);
@@ -255,7 +267,7 @@ export default function NuevoServicio() {
     agregarClienteAlCatalogo(c);
     setBorradores((l) =>
       l.map((b) =>
-        b.grupo === s.grupo && !b.cliente ? { ...b, cliente: c.nombre, recogida: b.recogida || c.recogida } : b,
+        s.ids.includes(b.id) && !b.cliente ? { ...b, cliente: c.nombre, recogida: b.recogida || c.recogida } : b,
       ),
     );
     setSugerencias((l) => l.filter((x) => x !== s));
@@ -444,11 +456,11 @@ export default function NuevoServicio() {
       )}
 
       {sugerencias.map((s) => (
-        <div key={s.grupo + s.nombre} className="tarjeta">
+        <div key={s.grupo + s.nombre + s.ids[0]} className="tarjeta">
           <FormClienteNuevo
             nombreInicial={s.nombre}
             recogidaInicial={s.recogida}
-            texto={`${s.grupo}: parece ser de «${s.nombre}», que no está en CLIENTES.`}
+            texto={`${s.grupo}: ${s.ids.length > 1 ? `${s.ids.length} envíos parecen` : "un envío parece"} ser de «${s.nombre}», que no está en CLIENTES.`}
             onCancelar={() => setSugerencias((l) => l.filter((x) => x !== s))}
             onCreado={(c) => usarClienteNuevo(s, c)}
           />

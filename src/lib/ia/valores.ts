@@ -51,3 +51,77 @@ export function valoresPorReglas(texto: string): ValoresPorReglas {
   else if (antes) envio = aNumero(antes[2]);
   return { recaudo: null, envio };
 }
+
+// ---------- Mensajes con rótulos (Cliente / Fecha / Recoger / Entregar / Parqueadero) ----------
+
+const MESES_ES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+
+/** "30 noviembre 2026", "30 de noviembre de 2026", "30-11-2026" -> "2026-11-30" */
+export function fechaEnTexto(t: string): string | null {
+  const s = t.toLowerCase().normalize("NFD").replace(/[^\x20-\x7e]/g, "");
+  let m = s.match(/(\d{1,2})\s*(?:de\s+)?([a-z]+)\s*(?:de\s+|del\s+)?(\d{4})/);
+  if (m) {
+    const mes = MESES_ES.findIndex((x) => x.startsWith(m![2].slice(0, 3)));
+    if (mes >= 0) return `${m[3]}-${String(mes + 1).padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  }
+  m = s.match(/(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/);
+  if (m) return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  return null;
+}
+
+export interface EnvioRotulado {
+  cliente: string | null;
+  fecha: string | null;
+  recogida: string | null;
+  entrega: string | null;
+  parqueadero: number | null;
+  hayParqueadero: boolean;
+  valor: number | null;
+}
+
+const ROT = (palabras: string) => new RegExp(`^\\s*(?:${palabras})\\b\\s*:?\\s*(.*)$`, "i");
+const R_CLIENTE = ROT("cliente");
+const R_FECHA = ROT("fecha");
+const R_RECOGER = ROT("recoger|recogida|recoge|origen");
+const R_ENTREGAR = ROT("entregar|entrega|destino|llevar a");
+const R_PARQ = ROT("parqueadero|parqueo");
+
+/**
+ * Lee mensajes escritos con rótulos, uno o varios bloques que empiezan por
+ * "Cliente ...". Devuelve [] si el mensaje no tiene ese formato.
+ * La dirección queda tal como viene (sin normalizar).
+ */
+export function enviosRotulados(texto: string): EnvioRotulado[] {
+  const lineas = texto.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lineas.some((l) => R_RECOGER.test(l) || R_ENTREGAR.test(l))) return [];
+  const bloques: string[][] = [];
+  for (const l of lineas) {
+    if (R_CLIENTE.test(l) || bloques.length === 0) bloques.push([]);
+    bloques[bloques.length - 1].push(l);
+  }
+  return bloques
+    .filter((b) => b.some((l) => R_ENTREGAR.test(l)))
+    .map((b) => {
+      const e: EnvioRotulado = { cliente: null, fecha: null, recogida: null, entrega: null, parqueadero: null, hayParqueadero: false, valor: null };
+      const extra: string[] = [];
+      for (const l of b) {
+        let m: RegExpMatchArray | null;
+        if ((m = l.match(R_CLIENTE))) e.cliente = m[1].trim() || null;
+        else if ((m = l.match(R_FECHA))) e.fecha = fechaEnTexto(m[1]);
+        else if ((m = l.match(R_RECOGER))) e.recogida = m[1].trim() || null;
+        else if ((m = l.match(R_ENTREGAR))) e.entrega = m[1].trim() || null;
+        else if ((m = l.match(R_PARQ))) {
+          e.hayParqueadero = true;
+          const n = montosEnTexto(m[1]);
+          e.parqueadero = n.length ? n[0] : null;
+        } else extra.push(l);
+      }
+      // Valor: el último monto con "$", o el último monto de las líneas sin rótulo.
+      const conPesos = [...b.join(" ").matchAll(/\$\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,})/g)].map((m) => parseInt(m[1].replace(/[.,]/g, ""), 10));
+      if (conPesos.length) e.valor = conPesos[conPesos.length - 1];
+      // Texto sin rótulo después de "Entregar" suele ser parte de la dirección (barrio, edificio).
+      const complemento = extra.map((l) => l.replace(/\$\s*[\d.,]+/g, "").trim()).filter((l) => l && !/^\d/.test(l));
+      if (e.entrega && complemento.length) e.entrega = `${e.entrega} ${complemento.join(" ")}`.trim();
+      return e;
+    });
+}
