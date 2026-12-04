@@ -7,7 +7,7 @@ import type { GridApi } from "./api";
  *
  * Columnas de "SERVICIO MENSAJERIA" (los datos empiezan en la fila 3):
  * A Fecha | B No. | C Cliente | D Recogida | E Entrega | F Parqueadero |
- * G Efectivo | H Transferencia | I Debe | J Pago en favor del cliente |
+ * G Efectivo | H Transferencia | I Debe (solo el envío; el parqueadero va en F) | J Pago en favor del cliente |
  * K Préstamo al cliente | L Pago al colaborador | M Colaborador |
  * N Pagado al colaborador | O Liquidado
  */
@@ -18,7 +18,7 @@ export const ENCABEZADO_LIQUIDADO = "Liquidado";
 /** Marca para servicios viejos que ya estaban cobrados antes de usar la app. */
 export const HISTORICO = "HISTÓRICO";
 const COL = { A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6, H: 7, I: 8, J: 9, K: 10, L: 11, M: 12, N: 13, O: 14 } as const;
-const COLUMNAS_MONTO = ["G", "H", "I", "J", "L"] as const;
+const COLUMNAS_MONTO = ["F", "G", "H", "I", "J", "L"] as const;
 type ColMonto = (typeof COLUMNAS_MONTO)[number];
 
 export type MetodoPago = "EFECTIVO" | "TRANSFERENCIA" | "DEBE";
@@ -30,7 +30,8 @@ export interface Servicio {
   cliente: string;
   recogida: string;
   entrega: string;
-  parqueadero: string;
+  /** Columna F: valor del parqueadero (0 si dice "NO"). */
+  parqueadero: number;
   efectivo: number;
   transferencia: number;
   debe: number;
@@ -48,7 +49,8 @@ export interface NuevoServicio {
   cliente: string;
   recogida: string;
   entrega: string;
-  parqueadero: "SI" | "NO";
+  /** Valor del parqueadero; 0 = no hubo parqueadero ("NO" en la hoja). */
+  parqueadero: number;
   valor: number;
   metodo: MetodoPago;
   recaudo: number;
@@ -177,7 +179,7 @@ export class Repositorio {
       return txt > num ? "texto" : "numero";
     };
     const esNum = (v: Celda) => typeof v === "number";
-    const esNO = (v: Celda) => typeof v === "string" && v.trim().toUpperCase() === "NO";
+    const esNO = (v: Celda) => typeof v === "string" && ["NO", "SI", "SÍ"].includes(v.trim().toUpperCase());
 
     const montos = {} as FormatoHoja["montos"];
     for (const c of COLUMNAS_MONTO) montos[c] = mayoria(COL[c], esNum, esNO) as "numero" | "texto";
@@ -216,7 +218,8 @@ export class Repositorio {
     fila[COL.C] = sanear(s.cliente, 80).toUpperCase();
     fila[COL.D] = sanear(s.recogida);
     fila[COL.E] = sanear(s.entrega);
-    fila[COL.F] = s.parqueadero === "SI" ? "SI" : "NO";
+    const parqueadero = Math.max(0, Math.round(s.parqueadero));
+    fila[COL.F] = parqueadero > 0 ? monto("F", parqueadero) : "NO";
     fila[COL.G] = monto("G", s.metodo === "EFECTIVO" ? valor : 0);
     fila[COL.H] = monto("H", s.metodo === "TRANSFERENCIA" ? valor : 0);
     fila[COL.I] = monto("I", s.metodo === "DEBE" ? valor : 0);
@@ -480,7 +483,7 @@ export function interpretarFila(f: Celda[], fila: number): Servicio {
     cliente: txt(COL.C),
     recogida: txt(COL.D),
     entrega: txt(COL.E),
-    parqueadero: txt(COL.F).toUpperCase(),
+    parqueadero: /^S[IÍ]$/i.test(txt(COL.F)) ? 0 : pesos(COL.F, "Parqueadero"),
     efectivo: pesos(COL.G, "Efectivo"),
     transferencia: pesos(COL.H, "Transferencia"),
     debe: pesos(COL.I, "Debe"),

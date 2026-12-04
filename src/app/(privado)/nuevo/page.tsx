@@ -15,7 +15,8 @@ type Borrador = {
   cliente: string;
   recogida: string;
   entrega: string;
-  parqueadero: "SI" | "NO";
+  /** Valor del parqueadero (columna F). 0 = no hubo; null = falta escribirlo. */
+  parqueadero: number | null;
   valor: number | null;
   metodo: Metodo;
   recaudo: number | null;
@@ -32,7 +33,7 @@ type Sugerencia = { grupo: string; nombre: string; recogida: string; ids: number
 type EnvioIA = {
   cliente: string | null;
   fecha: string | null;
-  parqueadero: boolean;
+  parqueadero: number | null;
   entrega: string | null;
   recogida: string | null;
   recaudo: number | null;
@@ -184,7 +185,7 @@ export default function NuevoServicio() {
       cliente: "",
       recogida: "",
       entrega: "",
-      parqueadero: "NO",
+      parqueadero: 0,
       valor: null,
       metodo: "DEBE",
       recaudo: null,
@@ -235,7 +236,7 @@ export default function NuevoServicio() {
             cliente,
             colaborador: m.colaborador,
             fecha: e.fecha ?? cat.hoy,
-            parqueadero: e.parqueadero ? "SI" : "NO",
+            parqueadero: e.parqueadero,
             recogida: e.recogida ?? recogidaHabitual(cliente),
             entrega: e.entrega ?? "",
             recaudo: e.recaudo,
@@ -285,7 +286,8 @@ export default function NuevoServicio() {
     if (!b.cliente) f.push("Cliente");
     if (!b.recogida.trim()) f.push("Recogida");
     if (!b.entrega.trim()) f.push("Entrega");
-    if (!b.valor) f.push("Valor del servicio");
+    if (!b.valor) f.push("Valor del envío");
+    if (b.parqueadero === null) f.push("Parqueadero (0 si no hay)");
     if (b.recaudo === null) f.push("Recaudo (0 si no hay)");
     if (!b.colaborador) f.push("Colaborador");
     return f;
@@ -529,15 +531,13 @@ export default function NuevoServicio() {
                       </label>
                       <label>
                         Parqueadero
-                        <select value={b.parqueadero} onChange={(e) => cambiar(b.id, { parqueadero: e.target.value as "SI" | "NO" })}>
-                          <option value="NO">NO</option>
-                          <option value="SI">SI</option>
-                        </select>
+                        <CampoPesos requerido valor={b.parqueadero} onChange={(n) => cambiar(b.id, { parqueadero: n })} />
+                        <small>0 si no hay. Se escribe en la columna F.</small>
                       </label>
                       <label>
-                        Valor del servicio
+                        Valor del envío
                         <CampoPesos requerido valor={b.valor} onChange={(n) => cambiar(b.id, { valor: n })} />
-                        <small>Incluye el parqueadero.</small>
+                        <small>Sin el parqueadero.</small>
                       </label>
                       <label>
                         Método de pago

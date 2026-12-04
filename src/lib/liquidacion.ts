@@ -39,8 +39,9 @@ export interface ResultadoLiquidacion {
   avisos: string[];
 }
 
+/** Valor que paga el cliente por un servicio: envío (G + H + I) más parqueadero (F). */
 export function valorServicio(s: Servicio): number {
-  return s.efectivo + s.transferencia + s.debe;
+  return s.efectivo + s.transferencia + s.debe + s.parqueadero;
 }
 
 function ordenar(a: Servicio, b: Servicio): number {

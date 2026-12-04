@@ -1,4 +1,4 @@
-import { aIso, clave, miles } from "../formato";
+import { aIso, clave } from "../formato";
 import { limpiarDatosPersonales } from "./privacidad";
 import { apareceEnTexto, enviosRotulados, valoresPorReglas } from "./valores";
 
@@ -8,7 +8,8 @@ export interface EnvioExtraido {
   cliente: string | null;
   /** Fecha del servicio (aaaa-mm-dd) si el mensaje la indica. */
   fecha: string | null;
-  parqueadero: boolean;
+  /** Valor del parqueadero: 0 = no hay; null = lo menciona pero sin valor claro. */
+  parqueadero: number | null;
   entrega: string | null;
   /** Recogida solo si el mensaje la indica explícitamente (recogida puntual). */
   recogida: string | null;
@@ -101,15 +102,15 @@ function porReglas(m: MensajeEntrada): ResultadoMensaje {
       envios: rotulados.map((e) => ({
         cliente: e.cliente ? e.cliente.toUpperCase() : null,
         fecha: e.fecha,
-        parqueadero: e.hayParqueadero,
+        parqueadero: e.hayParqueadero ? e.parqueadero : 0,
         entrega: e.entrega,
         recogida: e.recogida,
         recaudo: hablaDeCobro ? null : 0,
-        envio: e.valor !== null && e.parqueadero ? e.valor + e.parqueadero : e.valor,
+        envio: e.valor,
       })),
       fuente: "reglas",
       avisos: [
-        "Se leyó por rótulos (sin IA): normaliza la dirección, revisa el valor (incluye el parqueadero si lo hay) y el recaudo.",
+        "Se leyó por rótulos (sin IA): normaliza la dirección, revisa los valores y el recaudo.",
       ],
     };
   }
@@ -117,7 +118,7 @@ function porReglas(m: MensajeEntrada): ResultadoMensaje {
   return {
     id: m.id,
     negocio: null,
-    envios: [{ cliente: null, fecha: null, parqueadero: false, entrega: null, recogida: null, recaudo: r.recaudo, envio: r.envio }],
+    envios: [{ cliente: null, fecha: null, parqueadero: 0, entrega: null, recogida: null, recaudo: r.recaudo, envio: r.envio }],
     fuente: "reglas",
     avisos: ["Revisa la dirección de entrega y los valores."],
   };
@@ -162,23 +163,15 @@ export function validarEnvios(lista: unknown, textoLimpio: string, avisos: strin
     // Si el mensaje no menciona recaudo, el recaudo es 0.
     if (recaudo === null && e?.sinRecaudo === true) recaudo = 0;
 
-    // Parqueadero: el valor del servicio lo incluye.
-    let parqueadero = e?.hayParqueadero === true;
+    // Parqueadero: va aparte (columna F), no se suma al envío.
+    let parqueadero: number | null = e?.hayParqueadero === true ? null : 0;
     const valorParqueadero = entero(e?.parqueadero);
     if (valorParqueadero !== null && valorParqueadero > 0) {
-      if (apareceEnTexto(valorParqueadero, textoLimpio)) {
-        parqueadero = true;
-        if (envio !== null) {
-          avisos.push(
-            `Se sumó el parqueadero (${miles(valorParqueadero)}) al valor del servicio${n}: ` +
-              `${miles(envio)} + ${miles(valorParqueadero)} = ${miles(envio + valorParqueadero)}. Revisa.`,
-          );
-          envio += valorParqueadero;
-        }
-      } else {
-        avisos.push(`El valor del parqueadero leído${n} no aparece en el mensaje; revisa el valor del servicio.`);
-      }
+      if (apareceEnTexto(valorParqueadero, textoLimpio)) parqueadero = valorParqueadero;
+      else avisos.push(`El valor del parqueadero leído${n} no aparece en el mensaje; escríbelo a mano.`);
+      if (parqueadero === 0) parqueadero = null;
     }
+    if (parqueadero === null) avisos.push(`El mensaje menciona parqueadero${n}: escribe su valor.`);
 
     let fecha = typeof e?.fecha === "string" ? aIso(e.fecha) : null;
     if (fecha && !fechaApareceEnTexto(fecha, textoLimpio)) fecha = null;

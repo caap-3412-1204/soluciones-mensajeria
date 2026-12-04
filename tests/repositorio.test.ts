@@ -25,7 +25,7 @@ const nuevo: NuevoServicio = {
   cliente: "colsports",
   recogida: "Cl 10 No 43D-20",
   entrega: "=Cr 36 No 65B-39",
-  parqueadero: "NO",
+  parqueadero: 0,
   valor: 12000,
   metodo: "TRANSFERENCIA",
   recaudo: 121000,
@@ -109,6 +109,27 @@ describe("agregar servicio", () => {
     const { grid, repo } = crear([], { bloquear: true });
     await expect(repo.agregarServicio(nuevo)).rejects.toThrow("bloqueado");
     expect(grid.datos.get(P)!.length).toBe(2);
+  });
+});
+
+describe("parqueadero en la columna F", () => {
+  it("escribe el valor del parqueadero en F y el envío aparte; sin parqueadero escribe NO", async () => {
+    const { grid, repo } = crear([["30-11-2026", 1, "A", "", "", "NO", 0, 0, 12000, "NO", "", 8000, "X"]]);
+    await repo.agregarServicio({ ...nuevo, metodo: "DEBE", valor: 14000, parqueadero: 3000 });
+    await repo.agregarServicio({ ...nuevo, metodo: "DEBE", valor: 14000, parqueadero: 0 });
+    const h = grid.datos.get(P)!;
+    expect(h[3].slice(5, 9)).toEqual([3000, 0, 0, 14000]);
+    expect(h[4][5]).toBe("NO");
+    const s = await repo.leerServicios();
+    expect(s.map((x) => x.parqueadero)).toEqual([0, 3000, 0]);
+  });
+  it("lee SI sin valor como 0 y textos como 3.000", async () => {
+    const { repo } = crear([
+      ["30-11-2026", 1, "A", "", "", "SI", 0, 0, 1, "NO"],
+      ["30-11-2026", 2, "A", "", "", "3.000", 0, 0, 1, "NO"],
+    ]);
+    const s = await repo.leerServicios();
+    expect(s.map((x) => [x.parqueadero, x.problemas.length])).toEqual([[0, 0], [3000, 0]]);
   });
 });
 

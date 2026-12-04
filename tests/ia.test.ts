@@ -43,7 +43,7 @@ describe("validación de la respuesta de la IA", () => {
       avisos,
     );
     expect(r).toEqual([
-      { cliente: null, fecha: null, parqueadero: false, entrega: "Cr 36 No 65B-39 Villa Hermosa Medellín", recogida: null, recaudo: null, envio: 12000 },
+      { cliente: null, fecha: null, parqueadero: 0, entrega: "Cr 36 No 65B-39 Villa Hermosa Medellín", recogida: null, recaudo: null, envio: 12000 },
     ]);
     expect(avisos.join()).toMatch(/recaudo/);
   });
@@ -100,7 +100,7 @@ describe("extracción por lote", () => {
     });
     expect(r.mensajes[0].fuente).toBe("reglas");
     expect(r.mensajes[0].envios).toEqual([
-      { cliente: null, fecha: null, parqueadero: false, entrega: null, recogida: null, recaudo: 121000, envio: 15000 },
+      { cliente: null, fecha: null, parqueadero: 0, entrega: null, recogida: null, recaudo: 121000, envio: 15000 },
     ]);
     expect(r.avisos.join()).toMatch(/sin cuota/);
   });

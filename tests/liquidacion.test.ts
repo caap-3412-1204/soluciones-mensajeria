@@ -65,6 +65,13 @@ describe("liquidación", () => {
     expect(r.avisos[0]).toMatch(/queda debiendo 8.000/);
   });
 
+  it("el valor de cada servicio incluye el parqueadero de la columna F", () => {
+    const conParq = fila(3, [46356, 1, "X", HABITUAL, "E1", 3000, 0, 0, 14000, "NO"]);
+    const r = generarLiquidacion({ empresa: "SOLUCIONES", cliente: "X", recogidaHabitual: HABITUAL, servicios: [conParq] });
+    expect(r.texto).toContain("1. E1 $17.000");
+    expect(r.totalDomicilios).toBe(17000);
+  });
+
   it("varios recaudos y valores en texto con notas", () => {
     const a = fila(3, [46356, 1, "X", HABITUAL, "E1", "NO", 0, 0, 10000, 50000]);
     const b = fila(4, [46356, 2, "X", HABITUAL, "E2", "NO", 0, "20.000 No se hizo por la espera", 0, 60000]);

@@ -36,16 +36,16 @@ describe("mensajes con rótulos", () => {
     ]);
   });
 
-  it("sin IA, usa los rótulos y suma el parqueadero al valor", async () => {
+  it("sin IA, usa los rótulos y deja el parqueadero aparte", async () => {
     const r = await extraerLote([{ id: "1", texto: DOS }], null);
     expect(r.mensajes[0].fuente).toBe("reglas");
     expect(r.mensajes[0].envios.map((e) => [e.cliente, e.fecha, e.parqueadero, e.envio, e.recaudo])).toEqual([
-      ["NATALIA OBANDO", "2026-11-30", false, 14000, 0],
-      ["FRUTALISIMA", "2026-11-30", true, 17000, 0],
+      ["NATALIA OBANDO", "2026-11-30", 0, 14000, 0],
+      ["FRUTALISIMA", "2026-11-30", 3000, 14000, 0],
     ]);
   });
 
-  it("con IA: cliente y fecha por envío se verifican contra el texto y el parqueadero se suma", () => {
+  it("con IA: cliente y fecha por envío se verifican contra el texto y el parqueadero va aparte", () => {
     const avisos: string[] = [];
     const r = validarEnvios(
       [
@@ -56,8 +56,8 @@ describe("mensajes con rótulos", () => {
       avisos,
     );
     expect(r[0]).toMatchObject({ cliente: "NATALIA OBANDO", fecha: "2026-11-30", envio: 14000, recaudo: 0 });
-    expect(r[1]).toMatchObject({ cliente: null, fecha: null, parqueadero: true, envio: 17000 });
-    expect(avisos.join()).toMatch(/Se sumó el parqueadero \(3.000\)/);
+    expect(r[1]).toMatchObject({ cliente: null, fecha: null, parqueadero: 3000, envio: 14000 });
+    expect(r[0].parqueadero).toBe(0);
   });
 
   it("verifica fechas", () => {
