@@ -60,6 +60,14 @@ describe("mensajes con rótulos", () => {
     expect(r[0].parqueadero).toBe(0);
   });
 
+  it("quita el valor pegado a la dirección de entrega", () => {
+    const r = enviosRotulados(`Cliente frutalisima
+Fecha 30 noviembre 2026
+Recoger Cll 112 76 D 13
+Entregar calle 67 sur No 45 -05 big boy sabaneta $14.000`);
+    expect(r[0]).toMatchObject({ recogida: "Cll 112 76 D 13", entrega: "calle 67 sur No 45 -05 big boy sabaneta", valor: 14000 });
+  });
+
   it("verifica fechas", () => {
     expect(fechaApareceEnTexto("2026-11-30", "Fecha 30 noviembre 2026")).toBe(true);
     expect(fechaApareceEnTexto("2026-11-30", "fecha 30/11/2026")).toBe(true);

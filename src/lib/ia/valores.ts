@@ -79,6 +79,12 @@ export interface EnvioRotulado {
   valor: number | null;
 }
 
+/** Quita valores en pesos pegados a una dirección: "calle 67 sur ... $14.000" -> "calle 67 sur ...". */
+function sinValores(s: string): string | null {
+  const limpio = s.replace(/\$\s*[\d.,]+/g, "").replace(/\s+/g, " ").trim();
+  return limpio || null;
+}
+
 const ROT = (palabras: string) => new RegExp(`^\\s*(?:${palabras})\\b\\s*:?\\s*(.*)$`, "i");
 const R_CLIENTE = ROT("cliente");
 const R_FECHA = ROT("fecha");
@@ -108,8 +114,8 @@ export function enviosRotulados(texto: string): EnvioRotulado[] {
         let m: RegExpMatchArray | null;
         if ((m = l.match(R_CLIENTE))) e.cliente = m[1].trim() || null;
         else if ((m = l.match(R_FECHA))) e.fecha = fechaEnTexto(m[1]);
-        else if ((m = l.match(R_RECOGER))) e.recogida = m[1].trim() || null;
-        else if ((m = l.match(R_ENTREGAR))) e.entrega = m[1].trim() || null;
+        else if ((m = l.match(R_RECOGER))) e.recogida = sinValores(m[1]);
+        else if ((m = l.match(R_ENTREGAR))) e.entrega = sinValores(m[1]);
         else if ((m = l.match(R_PARQ))) {
           e.hayParqueadero = true;
           const n = montosEnTexto(m[1]);

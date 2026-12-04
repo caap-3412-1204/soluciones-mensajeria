@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { buscarParecido } from "@/lib/similitud";
 
 type Cliente = { nombre: string; recogida: string };
 type Catalogos = { clientes: Cliente[]; colaboradores: string[]; hoy: string; iaConfigurada: boolean };
@@ -28,7 +29,7 @@ type Borrador = {
 };
 
 /** Cliente detectado en un mensaje que no está en CLIENTES. */
-type Sugerencia = { grupo: string; nombre: string; recogida: string; ids: number[] };
+type Sugerencia = { grupo: string; nombre: string; recogida: string; ids: number[]; parecidos: string[] };
 
 type EnvioIA = {
   cliente: string | null;
@@ -59,20 +60,6 @@ const clave = (s: string) =>
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, "");
 
-/** Busca un cliente existente por nombre (igual, o uno contiene al otro). */
-function buscarCliente(clientes: Cliente[], nombre: string | null): Cliente | undefined {
-  if (!nombre) return undefined;
-  const k = clave(nombre);
-  if (k.length < 3) return undefined;
-  return (
-    clientes.find((c) => clave(c.nombre) === k) ??
-    clientes.find((c) => {
-      const kc = clave(c.nombre);
-      return kc.length >= 4 && (kc.includes(k) || k.includes(kc));
-    })
-  );
-}
-
 /** Campo de pesos: se escribe 12000 o 12.000 y se muestra 12.000. Vacío = null. */
 function CampoPesos(props: { valor: number | null; onChange: (n: number | null) => void; requerido?: boolean }) {
   return (
@@ -92,6 +79,7 @@ function CampoPesos(props: { valor: number | null; onChange: (n: number | null) 
 
 /** Mini formulario para crear un cliente en la pestaña CLIENTES. */
 function FormClienteNuevo(props: {
+  clientes: Cliente[];
   nombreInicial: string;
   recogidaInicial: string;
   texto: string;
@@ -102,6 +90,7 @@ function FormClienteNuevo(props: {
   const [recogida, setRecogida] = useState(props.recogidaInicial);
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState("");
+  const parecidos = buscarParecido(props.clientes, nombre).parecidos.map((c) => c.nombre);
 
   async function crear() {
     setGuardando(true);
@@ -135,6 +124,11 @@ function FormClienteNuevo(props: {
           <input value={recogida} placeholder="Cr 70 No 45-10 Laureles Medellín" onChange={(e) => setRecogida(e.target.value)} />
         </label>
       </div>
+      {parecidos.length > 0 && (
+        <div className="aviso">
+          Ya existe un cliente parecido: <b>{parecidos.join(", ")}</b>. Revisa que no sea el mismo antes de crearlo.
+        </div>
+      )}
       {error && <div className="error">{error}</div>}
       <div className="acciones">
         <button onClick={crear} disabled={guardando || nombre.trim().length < 2}>
@@ -224,13 +218,14 @@ export default function NuevoServicio() {
         res.avisos.forEach((a) => av.push(`${grupo}: ${a}`));
 
         // Cliente del mensaje: el elegido en pantalla, o el negocio detectado.
-        const delMensaje = m.cliente || buscarCliente(cat.clientes, res.negocio)?.nombre || "";
+        const delMensaje = m.cliente || buscarParecido(cat.clientes, res.negocio).cliente?.nombre || "";
         if (!m.cliente && delMensaje) av.push(`${grupo}: se detectó el cliente ${delMensaje}.`);
 
         res.envios.forEach((e, k) => {
           // Cada envío puede traer su propio cliente ("Cliente X ...").
           const nombreLeido = m.cliente ? null : e.cliente ?? (delMensaje ? null : res.negocio);
-          const existente = nombreLeido ? buscarCliente(cat.clientes, nombreLeido) : undefined;
+          const coincidencia = buscarParecido(cat.clientes, nombreLeido);
+          const existente = coincidencia.cliente;
           const cliente = m.cliente || existente?.nombre || (e.cliente ? "" : delMensaje);
           const b = nuevoBorrador(grupo, {
             cliente,
@@ -243,11 +238,20 @@ export default function NuevoServicio() {
             valor: e.envio,
           });
           nuevos.push(b);
-          if (existente && e.cliente) av.push(`${grupo}, envío ${k + 1}: se detectó el cliente ${existente.nombre}.`);
+          if (existente && nombreLeido && !coincidencia.exacto) {
+            av.push(`${grupo}, envío ${k + 1}: se usó el cliente ${existente.nombre} (en el mensaje dice «${nombreLeido.trim()}»).`);
+          }
           if (!cliente && nombreLeido) {
             const s = sugs.find((x) => x.grupo === grupo && clave(x.nombre) === clave(nombreLeido));
             if (s) s.ids.push(b.id);
-            else sugs.push({ grupo, nombre: nombreLeido.toUpperCase(), recogida: e.recogida ?? "", ids: [b.id] });
+            else
+              sugs.push({
+                grupo,
+                nombre: nombreLeido.trim().toUpperCase(),
+                recogida: e.recogida ?? "",
+                ids: [b.id],
+                parecidos: coincidencia.parecidos.map((c) => c.nombre),
+              });
           }
           if (!cliente && !nombreLeido) av.push(`${grupo}, envío ${k + 1}: elige el cliente.`);
         });
@@ -392,6 +396,7 @@ export default function NuevoServicio() {
           </div>
           {creandoClienteEn === m.id && (
             <FormClienteNuevo
+              clientes={cat.clientes}
               nombreInicial=""
               recogidaInicial=""
               texto="Se agregará a la pestaña CLIENTES."
@@ -459,7 +464,22 @@ export default function NuevoServicio() {
 
       {sugerencias.map((s) => (
         <div key={s.grupo + s.nombre + s.ids[0]} className="tarjeta">
+          {s.parecidos.length > 0 && (
+            <div className="acciones" style={{ marginBottom: "0.5rem" }}>
+              <span>¿Es uno de estos?</span>
+              {s.parecidos.map((p) => (
+                <button
+                  key={p}
+                  className="secundario chico"
+                  onClick={() => usarClienteNuevo(s, cat.clientes.find((c) => c.nombre === p)!)}
+                >
+                  Usar {p}
+                </button>
+              ))}
+            </div>
+          )}
           <FormClienteNuevo
+            clientes={cat.clientes}
             nombreInicial={s.nombre}
             recogidaInicial={s.recogida}
             texto={`${s.grupo}: ${s.ids.length > 1 ? `${s.ids.length} envíos parecen` : "un envío parece"} ser de «${s.nombre}», que no está en CLIENTES.`}
@@ -478,7 +498,6 @@ export default function NuevoServicio() {
             .map((b, i) => {
               const guardado = b.estado === "guardado";
               const bloqueado = guardado || b.estado === "guardando";
-              const habitual = recogidaHabitual(b.cliente);
               return (
                 <div key={b.id} className={`tarjeta ${guardado ? "guardado" : ""}`}>
                   <div className="titulo-envio">
@@ -512,8 +531,7 @@ export default function NuevoServicio() {
                         </select>
                       </label>
                       <label className="ancho">
-                        Recogida{" "}
-                        {habitual && b.recogida !== habitual && <span className="etiqueta">distinta a la habitual</span>}
+                        Recogida
                         <input
                           className={!b.recogida.trim() ? "falta" : ""}
                           value={b.recogida}

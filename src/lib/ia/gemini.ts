@@ -21,6 +21,11 @@ Por cada envío:
 Ej: "Carrera 36 #65b -39 int 201 casa / Villa hermosa / Medellín / $121.000 + $12.000" -> entrega "Cr 36 No 65B-39 Int 201 Villa Hermosa Medellín", recaudo 121000, envio 12000.
 Ej: "Calle 39#50a 97 itagui san Isidro arriba del éxito / Tercer piso / $121.000 + 15.000 Envio" -> entrega "Cl 39 No 50A-97 San Isidro Itagüí", recaudo 121000, envio 15000.`;
 
+/** Formato de salida descrito en texto, para modelos que no aceptan esquema. */
+const FORMATO_TEXTO = `
+Responde SOLO un JSON con esta forma exacta:
+{"mensajes":[{"id":"1","negocio":null,"envios":[{"cliente":null,"fecha":null,"hayParqueadero":false,"parqueadero":null,"entrega":null,"recogida":null,"recaudo":null,"envio":null,"sinRecaudo":false}]}]}`;
+
 const N = (tipo: string) => ({ type: tipo, nullable: true });
 const ESQUEMA = {
   type: "OBJECT",
@@ -79,10 +84,17 @@ export function crearLlamadaGemini(): LlamadaIA | null {
   const clave = process.env.GEMINI_API_KEY?.trim();
   if (!clave) return null;
   const modelo = (process.env.GEMINI_MODELO || "gemini-flash-lite-latest").trim();
-  // Algunos modelos no aceptan apagar el razonamiento; se recuerda para no repetir el error.
-  let sinRazonamiento = true;
+  /**
+   * Configuración de la consulta, de la más económica a la más compatible.
+   * Si un modelo rechaza una opción (error 400), se prueba la siguiente y se
+   * recuerda la que funcionó para no repetir el error.
+   *  0: sin razonamiento + esquema de respuesta
+   *  1: esquema de respuesta (con el razonamiento por defecto del modelo)
+   *  2: solo "responde JSON", con el formato descrito en las instrucciones
+   */
+  let nivel = 0;
 
-  async function consultar(mensajes: MensajeEntrada[], apagarRazonamiento: boolean): Promise<Response> {
+  async function consultar(mensajes: MensajeEntrada[], n: number): Promise<Response> {
     const control = new AbortController();
     const temporizador = setTimeout(() => control.abort(), 25_000);
     try {
@@ -93,16 +105,16 @@ export function crearLlamadaGemini(): LlamadaIA | null {
           signal: control.signal,
           headers: { "Content-Type": "application/json", "x-goog-api-key": clave! },
           body: JSON.stringify({
-            systemInstruction: { parts: [{ text: INSTRUCCIONES }] },
+            systemInstruction: { parts: [{ text: n >= 2 ? INSTRUCCIONES + FORMATO_TEXTO : INSTRUCCIONES }] },
             contents: [{ role: "user", parts: [{ text: JSON.stringify(mensajes) }] }],
             generationConfig: {
               temperature: 0,
-              // Límite de salida: ~250 tokens por mensaje alcanza de sobra.
-              maxOutputTokens: Math.min(8192, 200 + 250 * mensajes.length),
+              // Límite de salida: ~300 tokens por mensaje alcanza de sobra.
+              maxOutputTokens: Math.min(8192, 300 + 300 * mensajes.length),
               responseMimeType: "application/json",
-              responseSchema: ESQUEMA,
+              ...(n <= 1 ? { responseSchema: ESQUEMA } : {}),
               // Sin "razonamiento": la tarea es simple y así no se gastan tokens extra.
-              ...(apagarRazonamiento ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+              ...(n === 0 ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
             },
           }),
         },
@@ -116,17 +128,13 @@ export function crearLlamadaGemini(): LlamadaIA | null {
   }
 
   return async (mensajes) => {
-    let r = await consultar(mensajes, sinRazonamiento);
-    if (r.status === 400) {
+    let r = await consultar(mensajes, nivel);
+    while (r.status === 400) {
       const detalle = await mensajeDeError(r);
       if (/api.?key/i.test(detalle)) throw new Error("la clave de Gemini no es válida o fue borrada; revisa GEMINI_API_KEY");
-      if (sinRazonamiento && /thinking/i.test(detalle)) {
-        sinRazonamiento = false;
-        r = await consultar(mensajes, false);
-        if (r.status === 400) throw new Error(`Gemini rechazó la solicitud: ${await mensajeDeError(r)}`);
-      } else {
-        throw new Error(`Gemini rechazó la solicitud: ${detalle}`);
-      }
+      if (nivel >= 2) throw new Error(`Gemini rechazó la solicitud: ${detalle}`);
+      nivel++;
+      r = await consultar(mensajes, nivel);
     }
     if (r.status === 429) throw new Error("se alcanzó el límite gratuito de consultas por ahora");
     if (r.status === 404) throw new Error(`el modelo "${modelo}" no existe; revisa GEMINI_MODELO`);
