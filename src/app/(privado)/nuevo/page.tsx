@@ -293,7 +293,6 @@ export default function NuevoServicio() {
     if (!b.valor) f.push("Valor del envío");
     if (b.parqueadero === null) f.push("Parqueadero (0 si no hay)");
     if (b.recaudo === null) f.push("Recaudo (0 si no hay)");
-    if (!b.colaborador) f.push("Colaborador");
     return f;
   }
 
@@ -387,7 +386,7 @@ export default function NuevoServicio() {
             <label>
               Colaborador
               <select value={m.colaborador} onChange={(e) => cambiarMensaje(m.id, { colaborador: e.target.value })}>
-                <option value="">Elegir después</option>
+                <option value="">Sin asignar (opcional)</option>
                 {cat.colaboradores.map((c) => (
                   <option key={c} value={c}>{c}</option>
                 ))}
@@ -577,11 +576,10 @@ export default function NuevoServicio() {
                       <label>
                         Colaborador
                         <select
-                          className={!b.colaborador ? "falta" : ""}
                           value={b.colaborador}
                           onChange={(e) => cambiar(b.id, { colaborador: e.target.value })}
                         >
-                          <option value="">Elegir…</option>
+                          <option value="">Sin asignar</option>
                           {cat.colaboradores.map((c) => (
                             <option key={c} value={c}>{c}</option>
                           ))}

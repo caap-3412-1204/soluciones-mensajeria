@@ -19,7 +19,8 @@ const Servicio = z.object({
   metodo: z.enum(["EFECTIVO", "TRANSFERENCIA", "DEBE"]),
   recaudo: pesos,
   pagoColaborador: pesos.nullable(),
-  colaborador: z.string().min(1).max(60),
+  // Opcional: se puede guardar sin domiciliario y asignarlo después en la hoja.
+  colaborador: z.string().max(60).default(""),
 });
 
 const MENSAJES: Record<string, string> = {
@@ -51,7 +52,9 @@ export async function POST(req: Request) {
     const cliente = clientes.find((c) => c.nombre.toUpperCase() === sanear(s.cliente).toUpperCase());
     if (!cliente) throw new ErrorApp("El cliente no está en la pestaña CLIENTES.");
     const colaborador = sanear(s.colaborador).toUpperCase();
-    if (!colaboradores.includes(colaborador)) throw new ErrorApp("El colaborador no está en la pestaña COLABORADORES.");
+    if (colaborador && !colaboradores.includes(colaborador)) {
+      throw new ErrorApp("El colaborador no está en la pestaña COLABORADORES.");
+    }
     if (!sanear(s.recogida) || !sanear(s.entrega)) throw new ErrorApp("Falta la recogida o la entrega.");
 
     return repo.agregarServicio({ ...s, fecha, cliente: cliente.nombre, colaborador });

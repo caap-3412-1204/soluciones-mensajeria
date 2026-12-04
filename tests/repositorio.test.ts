@@ -100,6 +100,12 @@ describe("agregar servicio", () => {
     pendientes = [];
   });
 
+  it("guarda sin colaborador (columna M vacía)", async () => {
+    const { grid, repo } = crear([["30-11-2026", 1, "A", "", "", "NO", 0, 0, 1, "NO"]]);
+    await repo.agregarServicio({ ...nuevo, colaborador: "" });
+    expect(grid.datos.get(P)![3][12]).toBe("");
+  });
+
   it("numera desde 1 si la hoja está vacía", async () => {
     const { repo } = crear([]);
     expect((await repo.agregarServicio(nuevo)).no).toBe(1);
