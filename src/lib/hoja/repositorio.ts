@@ -76,6 +76,8 @@ export interface OpcionesRepositorio {
   colaboradoresIniciales: string[];
   /** Se llama antes de cualquier escritura (p. ej. para bloquear la hoja original). */
   antesDeEscribir?: () => void;
+  /** Recordar unos minutos clientes, colaboradores y formato (menos lecturas a Google). */
+  memoriaTemporal?: boolean;
 }
 
 /** Error de reglas del negocio con mensaje para el usuario. */
@@ -84,12 +86,33 @@ export class ErrorNegocio extends Error {}
 const vacio = (v: Celda) => v === null || v === undefined || (typeof v === "string" && v.trim() === "");
 
 export class Repositorio {
-  private formatoCache: FormatoHoja | null = null;
+  /** Memoria temporal: clave -> resultado y hasta cuándo vale. */
+  private memoria = new Map<string, { hasta: number; valor: Promise<unknown> }>();
 
   constructor(
     private grid: GridApi,
     private op: OpcionesRepositorio,
   ) {}
+
+  /**
+   * Devuelve lo recordado si sigue vigente; si no, lo calcula y lo recuerda.
+   * Sin memoriaTemporal (pruebas, demo) siempre lo calcula.
+   */
+  private recordar<T>(k: string, ms: number, fn: () => Promise<T>): Promise<T> {
+    if (!this.op.memoriaTemporal) return fn();
+    const r = this.memoria.get(k);
+    if (r && r.hasta > Date.now()) return r.valor as Promise<T>;
+    const valor = fn();
+    this.memoria.set(k, { hasta: Date.now() + ms, valor });
+    valor.catch(() => this.memoria.delete(k));
+    return valor;
+  }
+
+  /** Olvida lo recordado (todo, o solo las claves dadas). */
+  olvidar(...claves: string[]): void {
+    if (claves.length === 0) this.memoria.clear();
+    else for (const k of claves) this.memoria.delete(k);
+  }
 
   // ---------------- Lectura ----------------
 
@@ -127,7 +150,13 @@ export class Repositorio {
     });
   }
 
-  async leerClientes(): Promise<Cliente[]> {
+  /** Clientes de la pestaña CLIENTES. Se recuerdan 2 minutos; fresco = leer ya. */
+  async leerClientes(fresco = false): Promise<Cliente[]> {
+    if (fresco) this.olvidar("clientes");
+    return this.recordar("clientes", 2 * 60_000, () => this.leerClientesDeHoja());
+  }
+
+  private async leerClientesDeHoja(): Promise<Cliente[]> {
     if (!(await this.existePestana(this.op.pestanaClientes))) return [];
     const filas = await this.grid.leer(this.op.pestanaClientes, "A2:B");
     return filas
@@ -146,14 +175,21 @@ export class Repositorio {
     }
     const limpio = sanear(nombre, 80).toUpperCase();
     if (clave(limpio).length < 2) throw new ErrorNegocio("El nombre del cliente no es válido.");
-    const existente = (await this.leerClientes()).find((c) => clave(c.nombre) === clave(limpio));
+    const existente = (await this.leerClientes(true)).find((c) => clave(c.nombre) === clave(limpio));
     if (existente) return { ...existente, creado: false };
     const c = { nombre: limpio, recogida: sanear(recogida) };
     await this.grid.agregarFila(this.op.pestanaClientes, [c.nombre, c.recogida]);
+    this.olvidar("clientes");
     return { ...c, creado: true };
   }
 
-  async leerColaboradores(): Promise<string[]> {
+  /** Colaboradores de la pestaña COLABORADORES. Se recuerdan 2 minutos; fresco = leer ya. */
+  async leerColaboradores(fresco = false): Promise<string[]> {
+    if (fresco) this.olvidar("colaboradores");
+    return this.recordar("colaboradores", 2 * 60_000, () => this.leerColaboradoresDeHoja());
+  }
+
+  private async leerColaboradoresDeHoja(): Promise<string[]> {
     if (!(await this.existePestana(this.op.pestanaColaboradores))) return [...this.op.colaboradoresIniciales];
     const filas = await this.grid.leer(this.op.pestanaColaboradores, "A2:A");
     return filas.map((f) => sanear(f[0]).toUpperCase()).filter(Boolean);
@@ -164,8 +200,9 @@ export class Repositorio {
    * mirando las últimas 100 filas, para escribir de forma consistente.
    */
   async detectarFormato(filas?: Celda[][]): Promise<FormatoHoja> {
-    if (this.formatoCache && !filas) return this.formatoCache;
-    const datos = (filas ?? (await this.filasCrudas())).filter((f) => !f.every(vacio)).slice(-100);
+    // Leer toda la hoja es lo más costoso: el formato se recuerda 10 minutos.
+    if (!filas) return this.recordar("formato", 10 * 60_000, async () => this.detectarFormato(await this.filasCrudas()));
+    const datos = filas.filter((f) => !f.every(vacio)).slice(-100);
 
     const mayoria = (col: number, esNumero: (v: Celda) => boolean, ignorar: (v: Celda) => boolean) => {
       let num = 0;
@@ -189,7 +226,6 @@ export class Repositorio {
       no: mayoria(COL.B, esNum, () => false) as "numero" | "texto",
       montos,
     };
-    if (!filas) this.formatoCache = formato;
     return formato;
   }
 
@@ -302,6 +338,13 @@ export class Repositorio {
 
   /** true si la columna O ya tiene el encabezado "Liquidado" (la hoja fue preparada). */
   async columnaLiquidadoLista(): Promise<boolean> {
+    // Una vez preparada la hoja no cambia: el "sí" se recuerda 10 minutos; el "no" nunca.
+    const si = await this.recordar("columnaO", 10 * 60_000, () => this.leerColumnaLiquidado());
+    if (!si) this.olvidar("columnaO");
+    return si;
+  }
+
+  private async leerColumnaLiquidado(): Promise<boolean> {
     const enc = await this.grid.leer(this.op.pestanaServicios, "O1:O2");
     return enc.flat().some((v) => typeof v === "string" && clave(v) === clave(ENCABEZADO_LIQUIDADO));
   }
@@ -321,6 +364,7 @@ export class Repositorio {
     const p = this.op.pestanaServicios;
     if (!(await this.existePestana(p))) throw new Error(`No existe la pestaña "${p}".`);
 
+    this.olvidar();
     const primeraVez = !(await this.columnaLiquidadoLista());
     const crudas = await this.filasCrudas();
 
@@ -399,7 +443,7 @@ export class Repositorio {
       acciones.push(`La pestaña ${this.op.pestanaColaboradores} ya existía; no se modificó.`);
     }
 
-    this.formatoCache = null;
+    this.olvidar();
     return acciones;
   }
 

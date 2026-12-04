@@ -26,7 +26,9 @@ export async function POST(req: Request) {
     if (desde && hasta && desde > hasta) throw new ErrorApp("La fecha inicial es posterior a la final.");
 
     const repo = obtenerRepositorio();
-    const cliente = (await repo.leerClientes()).find((x) => clave(x.nombre) === clave(c.data.cliente));
+    const buscar = (lista: { nombre: string; recogida: string }[]) =>
+      lista.find((x) => clave(x.nombre) === clave(c.data.cliente));
+    const cliente = buscar(await repo.leerClientes()) ?? buscar(await repo.leerClientes(true));
     if (!cliente) throw new ErrorApp("El cliente no está en la pestaña CLIENTES.");
     const servicios = await repo.pendientesDeCliente(cliente.nombre, desde ?? undefined, hasta ?? undefined);
     if (servicios.length === 0) {

@@ -48,11 +48,17 @@ export async function POST(req: Request) {
     const fecha = aIso(s.fecha);
     if (!fecha) throw new ErrorApp("La fecha no es válida.");
     const repo = obtenerRepositorio();
-    const [clientes, colaboradores] = await Promise.all([repo.leerClientes(), repo.leerColaboradores()]);
-    const cliente = clientes.find((c) => c.nombre.toUpperCase() === sanear(s.cliente).toUpperCase());
+    // Primero con la lista recordada; si no aparece (lo agregaron hace poco), se lee de nuevo.
+    const buscarCliente = (lista: { nombre: string }[]) =>
+      lista.find((c) => c.nombre.toUpperCase() === sanear(s.cliente).toUpperCase());
+    const cliente = buscarCliente(await repo.leerClientes()) ?? buscarCliente(await repo.leerClientes(true));
     if (!cliente) throw new ErrorApp("El cliente no está en la pestaña CLIENTES.");
     const colaborador = sanear(s.colaborador).toUpperCase();
-    if (colaborador && !colaboradores.includes(colaborador)) {
+    if (
+      colaborador &&
+      !(await repo.leerColaboradores()).includes(colaborador) &&
+      !(await repo.leerColaboradores(true)).includes(colaborador)
+    ) {
       throw new ErrorApp("El colaborador no está en la pestaña COLABORADORES.");
     }
     if (!sanear(s.recogida) || !sanear(s.entrega)) throw new ErrorApp("Falta la recogida o la entrega.");
