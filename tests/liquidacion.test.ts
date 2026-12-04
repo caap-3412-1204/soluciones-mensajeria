@@ -65,11 +65,22 @@ describe("liquidación", () => {
     expect(r.avisos[0]).toMatch(/queda debiendo 8.000/);
   });
 
-  it("el valor de cada servicio incluye el parqueadero de la columna F", () => {
-    const conParq = fila(3, [46356, 1, "X", HABITUAL, "E1", 3000, 0, 0, 14000, "NO"]);
-    const r = generarLiquidacion({ empresa: "SOLUCIONES", cliente: "X", recogidaHabitual: HABITUAL, servicios: [conParq] });
-    expect(r.texto).toContain("1. E1 $17.000");
-    expect(r.totalDomicilios).toBe(17000);
+  it("el parqueadero va aparte en la línea y en los totales", () => {
+    const sinParq = fila(3, [46356, 1, "X", HABITUAL, "E1", "NO", 0, 0, 12000, "NO"]);
+    const conParq = fila(4, [46356, 2, "X", HABITUAL, "E2", 3000, 0, 0, 14000, 50000]);
+    const r = generarLiquidacion({ empresa: "SOLUCIONES", cliente: "X", recogidaHabitual: HABITUAL, servicios: [sinParq, conParq] });
+    expect(r.texto.split("\n")).toEqual([
+      "X",
+      "30-11-2026",
+      "1. E1 $12.000",
+      "2. E2 $14.000 + parqueadero 3.000 (SE COBRARON 50.000)",
+      "TOTAL, 2 DOMICILIOS = 26.000",
+      "PARQUEADEROS = 3.000 (domi 2)",
+      "TOTAL A PAGAR A SOLUCIONES = 29.000",
+      "DINEROS COBRADOS DE X = $50.000 (domi 2)",
+      "TOTAL A PAGAR A X = 50.000 - 29.000 = 21.000",
+    ]);
+    expect([r.totalDomicilios, r.totalParqueaderos, r.totalServicios, r.saldo]).toEqual([26000, 3000, 29000, 21000]);
   });
 
   it("varios recaudos y valores en texto con notas", () => {

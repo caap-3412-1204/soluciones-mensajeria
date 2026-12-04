@@ -24,6 +24,7 @@ export interface LineaLiquidacion {
   fecha: string | null;
   descripcion: string;
   valor: number;
+  parqueadero: number;
   recaudo: number;
 }
 
@@ -32,6 +33,9 @@ export interface ResultadoLiquidacion {
   caso: CasoLiquidacion;
   cantidad: number;
   totalDomicilios: number;
+  totalParqueaderos: number;
+  /** Domicilios + parqueaderos: lo que el cliente le debe a la empresa. */
+  totalServicios: number;
   recaudoTotal: number;
   /** Lo que se le devuelve al cliente (DEVOLVER) o lo que debe (CLIENTE_DEBE). */
   saldo: number;
@@ -39,9 +43,9 @@ export interface ResultadoLiquidacion {
   avisos: string[];
 }
 
-/** Valor que paga el cliente por un servicio: envío (G + H + I) más parqueadero (F). */
+/** Valor del envío: G + H + I (el parqueadero, columna F, va aparte). */
 export function valorServicio(s: Servicio): number {
-  return s.efectivo + s.transferencia + s.debe + s.parqueadero;
+  return s.efectivo + s.transferencia + s.debe;
 }
 
 function ordenar(a: Servicio, b: Servicio): number {
@@ -78,9 +82,12 @@ export function generarLiquidacion(e: EntradaLiquidacion): ResultadoLiquidacion 
       s.recogida.trim() !== "" && e.recogidaHabitual.trim() !== "" && clave(s.recogida) !== clave(e.recogidaHabitual);
     const descripcion = distintaRecogida ? `Recoger ${s.recogida} - entregar ${s.entrega}` : s.entrega;
     let linea = `${numero}. ${descripcion} $${miles(valor)}`;
+    if (s.parqueadero > 0) linea += ` + parqueadero ${miles(s.parqueadero)}`;
     if (s.recaudo > 0) linea += ` (SE COBRARON ${miles(s.recaudo)})`;
     lineasTexto.push(linea);
-    lineas.push({ numero, fila: s.fila, no: s.no, fecha: s.fecha, descripcion, valor, recaudo: s.recaudo });
+    lineas.push({
+      numero, fila: s.fila, no: s.no, fecha: s.fecha, descripcion, valor, parqueadero: s.parqueadero, recaudo: s.recaudo,
+    });
 
     const ref = `servicio ${numero} (No. ${s.no ?? "?"}, fila ${s.fila})`;
     if (s.problemas.length) avisos.push(`Revisa el ${ref}: ${s.problemas.join(", ")}.`);
@@ -90,32 +97,36 @@ export function generarLiquidacion(e: EntradaLiquidacion): ResultadoLiquidacion 
 
   const cantidad = servicios.length;
   const totalDomicilios = lineas.reduce((t, l) => t + l.valor, 0);
+  const conParqueadero = lineas.filter((l) => l.parqueadero > 0);
+  const totalParqueaderos = conParqueadero.reduce((t, l) => t + l.parqueadero, 0);
+  const total = totalDomicilios + totalParqueaderos;
   const conRecaudo = lineas.filter((l) => l.recaudo > 0);
   const recaudoTotal = conRecaudo.reduce((t, l) => t + l.recaudo, 0);
 
   lineasTexto.push(`TOTAL, ${cantidad} ${cantidad === 1 ? "DOMICILIO" : "DOMICILIOS"} = ${miles(totalDomicilios)}`);
-  lineasTexto.push(`TOTAL A PAGAR A ${empresa} = ${miles(totalDomicilios)}`);
+  if (totalParqueaderos > 0) {
+    lineasTexto.push(
+      `PARQUEADEROS = ${miles(totalParqueaderos)} ${referenciaDomis(conParqueadero.map((l) => l.numero))}`,
+    );
+  }
+  lineasTexto.push(`TOTAL A PAGAR A ${empresa} = ${miles(total)}`);
 
   let caso: CasoLiquidacion = "SIN_RECAUDO";
-  let saldo = totalDomicilios;
+  let saldo = total;
   if (recaudoTotal > 0) {
     lineasTexto.push(
       `DINEROS COBRADOS DE ${cliente} = $${miles(recaudoTotal)} ${referenciaDomis(conRecaudo.map((l) => l.numero))}`,
     );
-    if (recaudoTotal >= totalDomicilios) {
+    if (recaudoTotal >= total) {
       caso = "DEVOLVER_AL_CLIENTE";
-      saldo = recaudoTotal - totalDomicilios;
-      lineasTexto.push(
-        `TOTAL A PAGAR A ${cliente} = ${miles(recaudoTotal)} - ${miles(totalDomicilios)} = ${miles(saldo)}`,
-      );
+      saldo = recaudoTotal - total;
+      lineasTexto.push(`TOTAL A PAGAR A ${cliente} = ${miles(recaudoTotal)} - ${miles(total)} = ${miles(saldo)}`);
     } else {
       caso = "CLIENTE_DEBE";
-      saldo = totalDomicilios - recaudoTotal;
-      lineasTexto.push(
-        `SALDO A PAGAR A ${empresa} = ${miles(totalDomicilios)} - ${miles(recaudoTotal)} = ${miles(saldo)}`,
-      );
+      saldo = total - recaudoTotal;
+      lineasTexto.push(`SALDO A PAGAR A ${empresa} = ${miles(total)} - ${miles(recaudoTotal)} = ${miles(saldo)}`);
       avisos.unshift(
-        `Lo recaudado (${miles(recaudoTotal)}) es menor que el total de domicilios (${miles(totalDomicilios)}): ` +
+        `Lo recaudado (${miles(recaudoTotal)}) es menor que el total a pagar (${miles(total)}): ` +
           `el cliente queda debiendo ${miles(saldo)}. Revisa antes de enviar.`,
       );
     }
@@ -126,6 +137,8 @@ export function generarLiquidacion(e: EntradaLiquidacion): ResultadoLiquidacion 
     caso,
     cantidad,
     totalDomicilios,
+    totalParqueaderos,
+    totalServicios: total,
     recaudoTotal,
     saldo,
     lineas,

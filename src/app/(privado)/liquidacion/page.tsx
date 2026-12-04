@@ -11,6 +11,7 @@ type Resultado = {
   caso: "SIN_RECAUDO" | "DEVOLVER_AL_CLIENTE" | "CLIENTE_DEBE";
   cantidad: number;
   totalDomicilios: number;
+  totalParqueaderos: number;
   recaudoTotal: number;
   saldo: number;
   avisos: string[];
@@ -148,6 +149,7 @@ export default function Liquidacion() {
             <div className="resumen">
               <span><b>{res.cantidad}</b> servicios</span>
               <span>Domicilios <b>${miles(res.totalDomicilios)}</b></span>
+              {res.totalParqueaderos > 0 && <span>Parqueaderos <b>${miles(res.totalParqueaderos)}</b></span>}
               {res.recaudoTotal > 0 && <span>Recaudado <b>${miles(res.recaudoTotal)}</b></span>}
               <span>
                 {res.caso === "DEVOLVER_AL_CLIENTE" ? "Devolver al cliente" : res.caso === "CLIENTE_DEBE" ? "Cliente debe" : "A cobrar"}{" "}
