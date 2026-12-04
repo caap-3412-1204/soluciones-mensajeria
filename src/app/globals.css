@@ -85,3 +85,9 @@ button.chico { padding: 0.3rem 0.7rem; font-size: 0.85rem; }
 .tarjeta.guardado { opacity: 0.75; }
 .texto-liquidacion { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.85rem; margin-bottom: 0.75rem; background: #fbfbfc; }
 .resumen { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; margin-bottom: 0.75rem; font-size: 0.95rem; }
+button.enlace { background: none; color: var(--primario); padding: 0; font-weight: 600; font-size: 0.85rem; text-align: left; width: fit-content; }
+button.enlace:hover { background: none; text-decoration: underline; }
+.cliente-nuevo { border: 1px dashed var(--primario); border-radius: 8px; padding: 0.75rem; margin: 0.75rem 0; }
+.cliente-nuevo p { margin-top: 0; }
+select.falta { border-color: #d39b2a; background: var(--aviso-fondo); }
+h3.grupo { font-size: 1rem; margin: 1rem 0 0.5rem; color: var(--suave); }

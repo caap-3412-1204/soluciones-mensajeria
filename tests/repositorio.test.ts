@@ -173,6 +173,20 @@ describe("preparar hoja", () => {
   });
 });
 
+describe("clientes nuevos", () => {
+  it("agrega un cliente sin duplicar", async () => {
+    const { repo } = crear([["30-11-2026", 1, "COLSPORTS", "Cl 10", "E1", "NO", 0, 0, 1, "NO"]]);
+    await repo.prepararHoja();
+    const r = await repo.agregarCliente("  =Tienda Luna ", "Cr 70 No 45-10");
+    expect(r).toEqual({ nombre: "TIENDA LUNA", recogida: "Cr 70 No 45-10", creado: true });
+    expect((await repo.agregarCliente("tienda  luna", "otra")).creado).toBe(false);
+    expect(await repo.leerClientes()).toEqual([
+      { nombre: "COLSPORTS", recogida: "Cl 10" },
+      { nombre: "TIENDA LUNA", recogida: "Cr 70 No 45-10" },
+    ]);
+  });
+});
+
 describe("diagnóstico", () => {
   it("reporta filas con problemas sin exponer datos", async () => {
     const { repo } = crear([

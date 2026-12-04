@@ -133,6 +133,24 @@ export class Repositorio {
       .filter((c) => c.nombre);
   }
 
+  /**
+   * Agrega un cliente a CLIENTES. Si ya existe uno con el mismo nombre
+   * (sin importar mayúsculas, tildes ni espacios), devuelve ese y no duplica.
+   */
+  async agregarCliente(nombre: string, recogida: string): Promise<Cliente & { creado: boolean }> {
+    this.op.antesDeEscribir?.();
+    if (!(await this.existePestana(this.op.pestanaClientes))) {
+      throw new ErrorNegocio('No existe la pestaña CLIENTES. Usa "Preparar hoja" en Diagnóstico.');
+    }
+    const limpio = sanear(nombre, 80).toUpperCase();
+    if (clave(limpio).length < 2) throw new ErrorNegocio("El nombre del cliente no es válido.");
+    const existente = (await this.leerClientes()).find((c) => clave(c.nombre) === clave(limpio));
+    if (existente) return { ...existente, creado: false };
+    const c = { nombre: limpio, recogida: sanear(recogida) };
+    await this.grid.agregarFila(this.op.pestanaClientes, [c.nombre, c.recogida]);
+    return { ...c, creado: true };
+  }
+
   async leerColaboradores(): Promise<string[]> {
     if (!(await this.existePestana(this.op.pestanaColaboradores))) return [...this.op.colaboradoresIniciales];
     const filas = await this.grid.leer(this.op.pestanaColaboradores, "A2:A");

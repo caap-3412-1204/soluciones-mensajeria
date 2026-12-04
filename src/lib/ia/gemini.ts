@@ -1,52 +1,58 @@
 import "server-only";
-import type { LlamadaIA } from "./extraer";
+import type { ConsumoIA, LlamadaIA, MensajeEntrada } from "./extraer";
 
-const INSTRUCCIONES = `Lees mensajes de WhatsApp que un negocio envía a una empresa de mensajería en Medellín (Colombia).
-Cada mensaje describe uno o varios envíos del negocio a SUS clientes finales. El texto es libre y sin formato fijo.
+/**
+ * Instrucciones cortas a propósito: se envían en cada consulta y son la mayor
+ * parte de los tokens de entrada. Varios mensajes van en una sola consulta.
+ */
+const INSTRUCCIONES = `Extrae envíos de mensajes de WhatsApp que negocios mandan a una mensajería en el Valle de Aburrá (Colombia). Recibes un JSON [{id,texto}]; responde un objeto por cada id.
+negocio: nombre del negocio que ENVÍA el mensaje solo si está escrito (nunca el nombre del cliente final); si no, null.
+Por cada envío:
+- entrega: dirección normalizada + barrio + ciudad. Cr=Carrera, Cl=Calle, Av, Dg=Diagonal, Tv=Transversal, Cq=Circular. "#" -> " No ". Letra pegada en mayúscula y guion: 65b -39 -> 65B-39. Conserva Int/Apto/Torre/Bloque con número. Omite referencias (arriba del éxito, tercer piso, casa). Tildes correctas (Medellín, Itagüí). Sin dirección: null.
+- recogida: solo si el mensaje dice dónde recoger; si no, null. Mismo formato.
+- recaudo: valor del producto a cobrar contraentrega; null si no se cobra.
+- envio: valor del envío o domicilio; null si no aparece.
+- sinRecaudo: true solo si es claro que no hay nada que cobrar.
+"$121.000 + $12.000": producto 121000, envío 12000. "Transferencia/pago contraentrega" = sí hay recaudo. Nunca inventes: si dudas, null. No incluyas nombres, cédulas, teléfonos ni correos.
+Ej: "Carrera 36 #65b -39 int 201 casa / Villa hermosa / Medellín / $121.000 + $12.000" -> entrega "Cr 36 No 65B-39 Int 201 Villa Hermosa Medellín", recaudo 121000, envio 12000.
+Ej: "Calle 39#50a 97 itagui san Isidro arriba del éxito / Tercer piso / $121.000 + 15.000 Envio" -> entrega "Cl 39 No 50A-97 San Isidro Itagüí", recaudo 121000, envio 15000.`;
 
-Para cada envío devuelve:
-- entrega: dirección de entrega normalizada, con barrio y ciudad, en este estilo:
-  "Cr 36 No 65B-39 Int 201 Villa Hermosa Medellín"
-  Reglas: Carrera=Cr, Calle=Cl, Avenida=Av, Diagonal=Dg, Transversal=Tv, Circular=Cq, Autopista=Aut.
-  "#" o "No." se escribe " No ". Letras del número en mayúscula pegadas (65b -> 65B). Guion entre placa y número (65B-39).
-  Conserva Int, Apto, Torre, Bloque, Casa con número. Omite referencias como "arriba del éxito", "tercer piso", "casa" sola.
-  Barrio y ciudad con mayúscula inicial y tildes correctas (Itagüí, Medellín, Envigado, Bello, Sabaneta).
-  Orden: dirección, barrio, ciudad. Si no hay dirección, null.
-- recaudo: valor del producto que el mensajero debe cobrar al cliente final contraentrega (en pesos, entero).
-  Si el pedido ya está pagado o el mensaje no menciona cobro, recaudo = null y sinRecaudo = true.
-- envio: valor del envío/domicilio (en pesos, entero). Si no se menciona, null.
-- sinRecaudo: true solo si es claro que NO hay nada que cobrar.
-
-En "$121.000 + $12.000" el primer valor es el producto (recaudo) y el segundo el envío.
-"Transferencia contraentrega" o "pago contraentrega" significa que SÍ hay recaudo.
-NUNCA inventes valores ni direcciones: si no estás seguro de un campo, devuélvelo null.
-Ignora nombres, cédulas, teléfonos y correos: no los incluyas en ningún campo.
-
-Ejemplo 1:
-"Ana / Carrera 36 #65b -39 int 201 casa / Villa hermosa / Medellín / 1 und Creatina / $121.000 + $12.000 / Transferencia contraentrega"
--> {"envios":[{"entrega":"Cr 36 No 65B-39 Int 201 Villa Hermosa Medellín","recaudo":121000,"envio":12000,"sinRecaudo":false}]}
-Ejemplo 2:
-"Calle 39#50a 97 itagui san Isidro arriba del éxito / Tercer piso / $121.000 + 15.000 Envio"
--> {"envios":[{"entrega":"Cl 39 No 50A-97 San Isidro Itagüí","recaudo":121000,"envio":15000,"sinRecaudo":false}]}`;
-
+const N = (tipo: string) => ({ type: tipo, nullable: true });
 const ESQUEMA = {
   type: "OBJECT",
   properties: {
-    envios: {
+    mensajes: {
       type: "ARRAY",
       items: {
         type: "OBJECT",
         properties: {
-          entrega: { type: "STRING", nullable: true },
-          recaudo: { type: "INTEGER", nullable: true },
-          envio: { type: "INTEGER", nullable: true },
-          sinRecaudo: { type: "BOOLEAN" },
+          id: { type: "STRING" },
+          negocio: N("STRING"),
+          envios: {
+            type: "ARRAY",
+            items: {
+              type: "OBJECT",
+              properties: {
+                entrega: N("STRING"),
+                recogida: N("STRING"),
+                recaudo: N("INTEGER"),
+                envio: N("INTEGER"),
+                sinRecaudo: { type: "BOOLEAN" },
+              },
+              required: ["entrega", "recogida", "recaudo", "envio", "sinRecaudo"],
+            },
+          },
         },
-        required: ["entrega", "recaudo", "envio", "sinRecaudo"],
+        required: ["id", "negocio", "envios"],
       },
     },
   },
-  required: ["envios"],
+  required: ["mensajes"],
+};
+
+type RespuestaGemini = {
+  candidates?: { content?: { parts?: { text?: string }[] } }[];
+  usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
 };
 
 /** Devuelve la función que llama a Gemini, o null si no hay clave configurada. */
@@ -54,42 +60,64 @@ export function crearLlamadaGemini(): LlamadaIA | null {
   const clave = process.env.GEMINI_API_KEY?.trim();
   if (!clave) return null;
   const modelo = (process.env.GEMINI_MODELO || "gemini-flash-lite-latest").trim();
+  // Algunos modelos no aceptan apagar el razonamiento; se recuerda para no repetir el error.
+  let sinRazonamiento = true;
 
-  return async (textoLimpio: string) => {
+  async function consultar(mensajes: MensajeEntrada[], apagarRazonamiento: boolean): Promise<Response> {
     const control = new AbortController();
     const temporizador = setTimeout(() => control.abort(), 25_000);
     try {
-      const r = await fetch(
+      return await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelo)}:generateContent`,
         {
           method: "POST",
           signal: control.signal,
-          headers: { "Content-Type": "application/json", "x-goog-api-key": clave },
+          headers: { "Content-Type": "application/json", "x-goog-api-key": clave! },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: INSTRUCCIONES }] },
-            contents: [{ role: "user", parts: [{ text: textoLimpio }] }],
+            contents: [{ role: "user", parts: [{ text: JSON.stringify(mensajes) }] }],
             generationConfig: {
               temperature: 0,
+              // Límite de salida: ~250 tokens por mensaje alcanza de sobra.
+              maxOutputTokens: Math.min(8192, 200 + 250 * mensajes.length),
               responseMimeType: "application/json",
               responseSchema: ESQUEMA,
+              // Sin "razonamiento": la tarea es simple y así no se gastan tokens extra.
+              ...(apagarRazonamiento ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
             },
           }),
         },
       );
-      if (r.status === 429) throw new Error("se alcanzó el límite gratuito de consultas por ahora");
-      if (r.status === 404) throw new Error(`el modelo "${modelo}" no existe; revisa GEMINI_MODELO`);
-      if (r.status === 400 || r.status === 403) throw new Error("la clave de Gemini no es válida");
-      if (!r.ok) throw new Error(`error ${r.status} de Gemini`);
-      const datos = (await r.json()) as {
-        candidates?: { content?: { parts?: { text?: string }[] } }[];
-      };
-      const textoRespuesta = datos.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
-      return JSON.parse(textoRespuesta);
     } catch (e) {
       if ((e as Error).name === "AbortError") throw new Error("Gemini tardó demasiado");
       throw e;
     } finally {
       clearTimeout(temporizador);
     }
+  }
+
+  return async (mensajes) => {
+    let r = await consultar(mensajes, sinRazonamiento);
+    if (r.status === 400 && sinRazonamiento) {
+      const detalle = await r.text();
+      if (/thinking/i.test(detalle)) {
+        sinRazonamiento = false;
+        r = await consultar(mensajes, false);
+      } else {
+        throw new Error("la clave o la solicitud a Gemini no es válida");
+      }
+    }
+    if (r.status === 429) throw new Error("se alcanzó el límite gratuito de consultas por ahora");
+    if (r.status === 404) throw new Error(`el modelo "${modelo}" no existe; revisa GEMINI_MODELO`);
+    if (r.status === 400 || r.status === 403) throw new Error("la clave de Gemini no es válida");
+    if (!r.ok) throw new Error(`error ${r.status} de Gemini`);
+
+    const datos = (await r.json()) as RespuestaGemini;
+    const textoRespuesta = datos.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+    const u = datos.usageMetadata;
+    const consumo: ConsumoIA | null = u
+      ? { entrada: u.promptTokenCount ?? 0, salida: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0) }
+      : null;
+    return { datos: JSON.parse(textoRespuesta), consumo };
   };
 }
